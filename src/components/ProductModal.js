@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { productService } from "../services/productService";
 import StarRating from "./StarRating";
 import ImageLightbox from "./ImageLightbox";
 
@@ -8,7 +9,7 @@ function formatPrice(value) {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function ProductModal({ product, onClose, addToCart, ratingOverride, onRate }) {
+function ProductModal({ product, onClose, addToCart, isLoggedIn, onRate }) {
   const [selectedSizeId, setSelectedSizeId] = useState(product.sizes[0].id);
   const [selectedAroma, setSelectedAroma] = useState(
     product.aromas.length > 0 ? product.aromas[0] : ""
@@ -17,6 +18,10 @@ function ProductModal({ product, onClose, addToCart, ratingOverride, onRate }) {
 
   const [myRating, setMyRating] = useState(0);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
+  // { podeAvaliar, jaAvaliou, comprou, estrelas } vindo do backend; null = carregando
+  const [ratingStatus, setRatingStatus] = useState(null);
+  const [ratingSending, setRatingSending] = useState(false);
+  const [ratingError, setRatingError] = useState("");
 
   const [notifyEmail, setNotifyEmail] = useState("");
   const [notifySubmitted, setNotifySubmitted] = useState(false);
@@ -42,8 +47,32 @@ function ProductModal({ product, onClose, addToCart, ratingOverride, onRate }) {
 
   const displayImage = images[activeImageIndex] || images[0];
 
-  const displayRating = ratingOverride ? ratingOverride.rating : product.rating;
-  const displayCount = ratingOverride ? ratingOverride.count : product.ratingCount;
+  // só quem concluiu a compra do produto pode avaliar (regra do backend)
+  const productId = product.id;
+  useEffect(() => {
+    let cancelled = false;
+    setRatingStatus(null);
+    if (!isLoggedIn) return undefined;
+    productService
+      .myRating(productId)
+      .then((status) => {
+        if (cancelled) return;
+        setRatingStatus(status);
+        if (status.jaAvaliou) {
+          setMyRating(status.estrelas || 0);
+          setRatingSubmitted(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRatingStatus({ podeAvaliar: false, erro: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, isLoggedIn]);
+
+  const displayRating = product.rating;
+  const displayCount = product.ratingCount;
 
   function handleAddToCart() {
     const cartItemId = `${product.id}-${selectedSize.id}-${
@@ -63,10 +92,26 @@ function ProductModal({ product, onClose, addToCart, ratingOverride, onRate }) {
     onClose();
   }
 
-  function handleSubmitRating() {
-    if (myRating === 0) return;
-    onRate(product.id, myRating);
-    setRatingSubmitted(true);
+  async function handleSubmitRating() {
+    if (myRating === 0 || ratingSending) return;
+    setRatingSending(true);
+    setRatingError("");
+    try {
+      await onRate(product.id, myRating);
+      setRatingSubmitted(true);
+    } catch (error) {
+      const status = error.response && error.response.status;
+      const data = error.response && error.response.data;
+      const detail = data && (data.detail || data.message);
+      if (status === 409) setRatingSubmitted(true);
+      setRatingError(
+        status === 401
+          ? "Entre na sua conta para avaliar."
+          : detail || "Não foi possível enviar a avaliação. Tente de novo."
+      );
+    } finally {
+      setRatingSending(false);
+    }
   }
 
   function handleNotifySubmit(e) {
@@ -311,6 +356,18 @@ function ProductModal({ product, onClose, addToCart, ratingOverride, onRate }) {
               <p className="m-0 text-sm font-semibold text-primary-dark">
                 Obrigado por avaliar! Sua nota: {myRating}★
               </p>
+            ) : !isLoggedIn ? (
+              <p className="m-0 text-sm text-muted">
+                Entre na sua conta para avaliar produtos que você comprou.
+              </p>
+            ) : ratingStatus === null ? (
+              <p className="m-0 text-sm text-muted">Verificando...</p>
+            ) : !ratingStatus.podeAvaliar ? (
+              <p className="m-0 text-sm text-muted">
+                {ratingStatus.erro
+                  ? "Não foi possível verificar se você pode avaliar agora."
+                  : "Você poderá avaliar este produto quando seu pedido com ele for pago."}
+              </p>
             ) : (
               <>
                 <StarRating
@@ -323,11 +380,16 @@ function ProductModal({ product, onClose, addToCart, ratingOverride, onRate }) {
                   type="button"
                   className="self-start rounded-full border-none bg-primary px-4 py-2 font-body text-[13px] font-semibold text-white transition enabled:hover:bg-primary-dark disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
                   onClick={handleSubmitRating}
-                  disabled={myRating === 0}
+                  disabled={myRating === 0 || ratingSending}
                 >
-                  Enviar avaliação
+                  {ratingSending ? "Enviando..." : "Enviar avaliação"}
                 </button>
               </>
+            )}
+            {ratingError && (
+              <p role="alert" className="m-0 text-[13px] font-semibold text-danger">
+                {ratingError}
+              </p>
             )}
           </div>
 

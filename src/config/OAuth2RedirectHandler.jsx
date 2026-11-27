@@ -9,9 +9,7 @@ export function OAuth2RedirectHandler(props) {
   const setAuth = useUserStore((state) => state.setAuth);
 
   useEffect(() => {
-    console.log(searchParams);
     const token = searchParams.get('token');
-    console.log(token);
 
     if (token) {
       localStorage.setItem('jwt_token', token);
@@ -20,7 +18,6 @@ export function OAuth2RedirectHandler(props) {
         .getMe()
         .then((r) => {
           const me = r;
-          console.log(me);
           setAuth(token, me);
 
           if (me.status == 'NOT_CONFIRMED') {

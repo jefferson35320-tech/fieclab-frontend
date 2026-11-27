@@ -89,6 +89,9 @@ export function CreateProductPage() {
         quantidade: Number(formData.quantidade) || 0,
         quantidadeMinima: Number(formData.quantidadeMinima) || 0,
       },
+      // o backend (Jackson 3) recusa campos numéricos primitivos ausentes
+      valorAvaliacaoTotal: 0,
+      avaliacaoTotais: 0,
     };
 
     let created;
@@ -102,7 +105,7 @@ export function CreateProductPage() {
       return;
     }
 
-    // 2) envia a foto: POST /api/products/{id}/image (multipart)
+    // 2) envia a foto: POST /api/products/{id}/image (multipart) -> backend grava no S3
     if (imageFile) {
       try {
         await productService.uploadImage(created.id, imageFile);

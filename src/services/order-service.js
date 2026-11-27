@@ -1,124 +1,113 @@
 import api from "../config/api";
 
-const LOCAL_ORDERS_KEY = "fieclab_orders";
-const LOCAL_STATUSES_KEY = "fieclab_orders_status";
+// Pedidos ficam no MongoDB via backend (/api/pedidos). Nada é salvo no navegador.
+const BASE_URL = "/api/pedidos";
 
+// mesmos valores do enum StatusPedido do backend
 export const ORDER_STATUSES = [
   { value: "PENDENTE", label: "Pendente" },
-  { value: "CONFIRMADO", label: "Confirmado" },
-  { value: "EM_PREPARACAO", label: "Em preparação" },
+  { value: "PAGO", label: "Pago" },
   { value: "ENVIADO", label: "Enviado" },
-  { value: "CONCLUIDO", label: "Concluído" },
+  { value: "ENTREGUE", label: "Entregue" },
   { value: "CANCELADO", label: "Cancelado" },
 ];
 
-function readLocal(key) {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
+// transições aceitas pelo backend (StatusPedido.podeIrPara)
+const NEXT_STATUSES = {
+  PENDENTE: ["PAGO", "CANCELADO"],
+  PAGO: ["ENVIADO", "CANCELADO"],
+  ENVIADO: ["ENTREGUE"],
+  ENTREGUE: [],
+  CANCELADO: [],
+};
+
+/** Status que o pedido pode assumir a partir do atual (inclui o próprio) */
+export function allowedStatuses(current) {
+  return [current, ...(NEXT_STATUSES[current] || [])];
 }
 
-function writeLocal(key, value) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Sem localStorage (modo privado/ERRO): mantém apenas em memória.
-  }
-}
-
+// o Spring devolve uma página ({ content: [...] }); aceita lista simples também
 export function extractList(data) {
   if (Array.isArray(data)) return data;
   if (data && Array.isArray(data.content)) return data.content;
-  if (data && Array.isArray(data.orders)) return data.orders;
   return [];
 }
 
-function normalizeOrder(order, index) {
-  const items = Array.isArray(order.items) ? order.items : [];
+// PedidoDTO do backend -> formato usado nas telas
+export function normalizeOrder(pedido) {
+  const itens = Array.isArray(pedido.itens) ? pedido.itens : [];
   return {
-    id: order.id || order.orderCode || `local-${index}`,
-    orderCode: order.orderCode || order.codigo || `#${index + 1}`,
-    customerName:
-      order.customerName ||
-      order.customer?.name ||
-      order.user?.name ||
-      "Cliente não identificado",
-    customerEmail:
-      order.customerEmail ||
-      order.customer?.email ||
-      order.user?.email ||
-      order.email ||
-      "",
-    customerPhone: order.customerPhone || order.customer?.phone || order.phone || "",
-    items: items.map((item) => ({
-      name: item.name || item.productName || "Produto",
-      quantity: Number(item.quantity || 1),
-      unitPrice: Number(item.unitPrice ?? item.price ?? 0),
-      size: item.size || "",
-      scent: item.scent || item.aroma || "",
+    id: pedido.id,
+    orderCode: pedido.senha || pedido.id,
+    customerId: pedido.usuarioId || "",
+    customerName: pedido.usuarioNome || "Cliente não identificado",
+    customerEmail: pedido.usuarioEmail || "",
+    items: itens.map((item) => ({
+      productId: item.produtoId,
+      name: item.nome || "Produto",
+      quantity: Number(item.quantidade || 0),
+      unitPrice: Number(item.precoUnitario || 0),
     })),
-    total: Number(order.total ?? 0),
-    status: order.status || "PENDENTE",
-    createdAt: order.createdAt || order.created_at || null,
+    total: Number(pedido.valorTotal || 0),
+    status: pedido.status || "PENDENTE",
+    createdAt: pedido.dataPedido || null,
   };
 }
 
-function localOrders() {
-  const stored = readLocal(LOCAL_ORDERS_KEY);
-  if (!Array.isArray(stored)) return [];
-
-  const statusOverrides = readLocal(LOCAL_STATUSES_KEY) || {};
-
-  return stored
-    .map((order, index) => {
-      const normalized = normalizeOrder(order, index);
-      return {
-        ...normalized,
-        status: statusOverrides[normalized.id] || normalized.status,
-      };
-    })
-    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+/** Carrinho do site -> corpo do POST /api/pedidos (soma itens do mesmo produto) */
+export function cartToRequest(cart) {
+  const quantities = new Map();
+  cart.forEach((item) => {
+    quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
+  });
+  return {
+    itens: [...quantities].map(([produtoId, quantidade]) => ({
+      produtoId: String(produtoId),
+      quantidade,
+    })),
+  };
 }
 
-// Enquanto o backend não expõe /api/orders, o painel lê os pedidos salvos pelo
-// checkout. Quando a rota existir, a leitura passa a ser feita no banco.
+/** Mensagem amigável para os erros do backend ao criar/alterar pedidos */
+export function orderErrorMessage(error) {
+  const res = error && error.response;
+  if (!res) return "Sem conexão com o servidor. Tente novamente.";
+  if (res.status === 401) return "Entre na sua conta para finalizar o pedido.";
+  if (res.status === 403) return "Sua conta não tem permissão para esta ação.";
+  const data = res.data;
+  const detail = data && (data.message || data.detail || data.error);
+  return detail || "Não foi possível concluir o pedido.";
+}
+
 export const orderService = {
-  async findAll(params = { page: 0, size: 100, sort: "createdAt,desc" }) {
-    try {
-      const response = await api.get("/api/orders", { params, timeout: 8000 });
-      return {
-        source: "backend",
-        orders: extractList(response.data).map(normalizeOrder),
-      };
-    } catch (error) {
-      const status = error.response?.status;
-      // 404/405 = rota ainda não implementada; 401/403 continua sendo erro real.
-      if (status && status !== 404 && status !== 405) throw error;
-      return { source: "local", orders: localOrders() };
-    }
+  /** Cria o pedido no banco. O backend confere preço/estoque e dá baixa no estoque. */
+  async create(cart) {
+    const response = await api.post(BASE_URL, cartToRequest(cart));
+    return normalizeOrder(response.data);
   },
 
-  async updateStatus(order, nextStatus) {
-    if (order.id && !String(order.id).startsWith("local-")) {
-      try {
-        const response = await api.patch(
-          `/api/orders/${order.id}/status`,
-          { status: nextStatus },
-          { timeout: 8000 }
-        );
-        return normalizeOrder({ ...order, ...response.data });
-      } catch (error) {
-        const status = error.response?.status;
-        if (status !== 404 && status !== 405) throw error;
-      }
-    }
+  /** ADMIN: todos os pedidos, do mais recente para o mais antigo */
+  async findAll({ page = 0, size = 100, status } = {}) {
+    const params = { page, size, sort: "dataPedido,desc" };
+    if (status) params.status = status;
+    const response = await api.get(BASE_URL, { params });
+    return extractList(response.data).map(normalizeOrder);
+  },
 
-    const overrides = readLocal(LOCAL_STATUSES_KEY) || {};
-    overrides[order.id] = nextStatus;
-    writeLocal(LOCAL_STATUSES_KEY, overrides);
-    return { ...order, status: nextStatus };
+  /** Pedidos do usuário logado */
+  async findMine({ page = 0, size = 20 } = {}) {
+    const response = await api.get(`${BASE_URL}/meus`, {
+      params: { page, size, sort: "dataPedido,desc" },
+    });
+    return extractList(response.data).map(normalizeOrder);
+  },
+
+  /** ADMIN: muda o status. Cancelar usa a rota própria (devolve o estoque). */
+  async updateStatus(order, nextStatus) {
+    const response =
+      nextStatus === "CANCELADO"
+        ? await api.post(`${BASE_URL}/${order.id}/cancelar`)
+        : await api.patch(`${BASE_URL}/${order.id}/status`, { status: nextStatus });
+    return normalizeOrder(response.data);
   },
 };

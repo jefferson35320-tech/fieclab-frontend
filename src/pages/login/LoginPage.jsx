@@ -26,7 +26,7 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [logged, setLogged] = useState(authService.isAuthenticated());
+  const [session, setSession] = useState(() => authService.getSession());
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -41,7 +41,8 @@ export function LoginPage() {
     try {
       // salva o token no localStorage (feito dentro do authService.login)
       await authService.login({ email: email.trim(), password });
-      navigate("/home");
+      // ROLE_ADMIN / ROLE_SUPER_ADMIN vão direto para o painel
+      navigate(authService.homePath());
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -57,7 +58,7 @@ export function LoginPage() {
 
   function handleLogout() {
     authService.logout();
-    setLogged(false);
+    setSession(null);
   }
 
   const inputClass =
@@ -80,14 +81,31 @@ export function LoginPage() {
             <Logo />
           </div>
 
-          {logged ? (
+          {session ? (
             <div className="text-center">
               <h1 className="m-0 mb-2 font-display text-2xl font-bold text-primary-dark">
                 Você já está conectado
               </h1>
               <p className="m-0 mb-6 text-[15px] text-muted">
-                Sua sessão está ativa neste navegador.
+                {session.name || session.email}
+                {session.isAdmin && " · Administrador"}
               </p>
+              <button
+                type="button"
+                className="mb-3 w-full cursor-pointer rounded-full border border-line bg-transparent px-5 py-3 font-body text-[15px] font-bold text-primary-dark transition hover:bg-primary-light"
+                onClick={() => navigate("/meus-pedidos")}
+              >
+                Meus pedidos
+              </button>
+              {session.isAdmin && (
+                <button
+                  type="button"
+                  className="mb-3 w-full cursor-pointer rounded-full border-0 bg-primary px-5 py-3 font-body text-[15px] font-bold text-white transition hover:opacity-90"
+                  onClick={() => navigate("/admin")}
+                >
+                  Ir para o painel
+                </button>
+              )}
               <button
                 type="button"
                 className="mb-3 w-full cursor-pointer rounded-full border-0 bg-primary px-5 py-3 font-body text-[15px] font-bold text-white transition hover:opacity-90"
@@ -197,15 +215,6 @@ export function LoginPage() {
                 Continuar com o Google
               </button>
 
-              <p className="m-0 mt-6 text-center text-[13px] text-muted">
-                <button
-                  type="button"
-                  className="cursor-pointer border-0 bg-transparent p-0 font-body text-[13px] font-semibold text-primary-dark hover:underline"
-                  onClick={() => navigate("/home", { state: { openAdmin: true } })}
-                >
-                  Acesso de administrador
-                </button>
-              </p>
             </>
           )}
         </div>

@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   UserCog,
   LayoutDashboard,
+  Package,
 } from "lucide-react";
 import Logo from "./Logo";
 
@@ -33,7 +34,10 @@ const FLOATING_ICONS = [
   { Icon: FlaskConical, top: "8%", left: "56%", size: "h-7 w-7", duration: "6.6s", delay: "2s", opacity: "opacity-25", color: "text-star" },
 ];
 
-function Header({ cartCount, toggleCart, adminUser, onAdminClick, onPanelClick }) {
+function Header({ cartCount, toggleCart, session, onAccountClick, onPanelClick, onOrdersClick }) {
+  const isAdmin = !!(session && session.isAdmin);
+  const firstName = session ? (session.name || session.email).split(/[ @]/)[0] : "";
+
   return (
     <div className="sticky top-0 z-20 flex items-center justify-between overflow-hidden bg-header-glow px-5 py-2.5 shadow-brand-md relative sm:px-14">
       {/* Camada de ícones de química flutuando ao fundo */}
@@ -58,7 +62,7 @@ function Header({ cartCount, toggleCart, adminUser, onAdminClick, onPanelClick }
       </div>
 
       <div className="relative z-10 flex items-center gap-2.5 sm:gap-3">
-        {adminUser && (
+        {isAdmin && (
           <button
             type="button"
             className="group flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 font-body text-[15px] font-bold text-primary-dark shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,0,0,0.18)]"
@@ -70,20 +74,32 @@ function Header({ cartCount, toggleCart, adminUser, onAdminClick, onPanelClick }
           </button>
         )}
 
+        {session && (
+          <button
+            type="button"
+            className="group flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 font-body text-[15px] font-bold text-primary-dark shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,0,0,0.18)]"
+            onClick={onOrdersClick}
+            aria-label="Meus pedidos"
+          >
+            <Package className="h-5 w-5 transition group-hover:scale-110" strokeWidth={2} />
+            <span className="hidden sm:inline">Meus pedidos</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="group flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 font-body text-[15px] font-bold text-primary-dark shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,0,0,0.18)]"
-          onClick={onAdminClick}
-          aria-label={adminUser ? "Conta do administrador" : "Login de administrador"}
-          title={adminUser ? adminUser.email : "Login de administrador"}
+          onClick={onAccountClick}
+          aria-label={session ? "Minha conta" : "Entrar"}
+          title={session ? session.email : "Entrar"}
         >
           <span className="relative">
             <UserCog className="h-5 w-5 transition group-hover:scale-110" strokeWidth={2} />
-            {adminUser && (
+            {session && (
               <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-success" />
             )}
           </span>
-          <span className="hidden sm:inline">{adminUser ? "Admin" : "Entrar"}</span>
+          <span className="hidden sm:inline">{session ? firstName : "Entrar"}</span>
         </button>
 
         <button

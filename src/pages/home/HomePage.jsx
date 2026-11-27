@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { onAuthStateChanged } from "firebase/auth";
+import { useNavigate } from "react-router-dom";
 
 import Header from "../../components/Header";
 import ProductCard from "../../components/ProductCard";
@@ -10,31 +9,16 @@ import OrderConfirmationPopup from "../../components/OrderConfirmationPopup";
 import WhatsAppButton from "../../components/WhatsAppButton";
 import ThemeToggle from "../../components/ThemeToggle";
 
-import AdminLoginModal from "../../components/AdminLoginModal";
-import AdminPanel from "../../components/AdminPanel";
-import { auth } from "../../firebase.config";
-
 import SplashScreen from "../../components/SplashScreen";
 import WelcomeScreen from "../../components/WelcomeScreen";
 
-import { createOrder } from "../../data/orders";
-import { mapApiProduct, extractList, CATEGORIAS } from "../../data/productMapper";
+import { mapApiProduct, extractList, ratingFrom, CATEGORIAS } from "../../data/productMapper";
 import { productService } from "../../services/productService";
-import { updateStock } from "../../services/stockService";
+import { authService } from "../../services/auth-service";
+import { orderErrorMessage, orderService } from "../../services/order-service";
 
 // categorias = o enum Categoria do backend
 const BASE_CATEGORIES = CATEGORIAS.map((c) => c.label);
-const RATINGS_STORAGE_KEY = "fieclab_product_ratings";
-const STOCK_STORAGE_KEY = "fieclab_product_stock";
-
-function readLocalStorage(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 // guarda dados da sessão (etapa da tela inicial e carrinho) para não perder
 // ao ir para /login e voltar
@@ -57,7 +41,6 @@ function writeSession(key, value) {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const location = useLocation();
   const [stage, setStage] = useState(() => readSession("fieclab-stage", "splash"));
   const [cart, setCart] = useState(() => readSession("fieclab-cart", []));
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -65,13 +48,9 @@ export function HomePage() {
   const [isConfirmationPopupOpen, setIsConfirmationPopupOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState("Todos");
-  const [ratingOverrides, setRatingOverrides] = useState(() =>
-    readLocalStorage(RATINGS_STORAGE_KEY, {})
-  );
   const [isFinalizingOrder, setIsFinalizingOrder] = useState(false);
-  const [adminUser, setAdminUser] = useState(null);
-  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
-  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  // usuário logado (token do backend); isAdmin = ROLE_ADMIN ou ROLE_SUPER_ADMIN
+  const [session] = useState(() => authService.getSession());
   // produtos vindos do backend (banco de dados)
   const [productList, setProductList] = useState([]);
   // "loading" | "ready" | "error"
@@ -87,22 +66,6 @@ export function HomePage() {
     writeSession("fieclab-cart", cart);
   }, [cart]);
 
-  // vindo da página de login pelo link "acesso de administrador"
-  useEffect(() => {
-    if (location.state && location.state.openAdmin) setIsAdminModalOpen(true);
-  }, [location.state]);
-
-  // mantém o estado de login do admin sincronizado com o Firebase
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => setAdminUser(user));
-    return unsubscribe;
-  }, []);
-
-  // ao sair da conta admin, fecha o painel
-  useEffect(() => {
-    if (!adminUser) setIsAdminPanelOpen(false);
-  }, [adminUser]);
-
   // busca os produtos no backend
   function loadProducts() {
     setProductsStatus("loading");
@@ -112,24 +75,20 @@ export function HomePage() {
     return productService
       .findAll({ page: 0, size: 100 })
       .then((data) => {
-        const stockOverrides = readLocalStorage(STOCK_STORAGE_KEY, {});
         const products = extractList(data)
           .map(mapApiProduct)
-          .filter((product) => product.ativo) // produtos desativados não aparecem
-          .map((product) => {
-            const updatedImage = "http://localhost:8080/images"+product.image;
-            const withImage = {
-              ...product,
-              image: updatedImage,
-              imageUrl: updatedImage,
-            };
+          .filter((product) => product.ativo); // produtos desativados não aparecem
 
-            return Object.prototype.hasOwnProperty.call(stockOverrides, product.id)
-              ? { ...withImage, stock: stockOverrides[product.id] }
-              : withImage;
-          });
-
+        // mostra o catálogo logo e busca as URLs das imagens (S3) em seguida
         setProductList(products);
+        productService.withImageUrls(products).then((withImages) => {
+          const urlById = new Map(withImages.map((p) => [p.id, p.image]));
+          setProductList((current) =>
+            current.map((p) =>
+              urlById.get(p.id) ? { ...p, image: urlById.get(p.id) } : p
+            )
+          );
+        });
         setProductsStatus("ready");
       })
       .catch((err) => {
@@ -157,21 +116,6 @@ export function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // atualiza campos de um produto (tudo, exceto estoque, vive só no front por enquanto)
-  function handleSaveProduct(productId, fields) {
-    setProductList((prev) =>
-      prev.map((product) =>
-        product.id === productId ? { ...product, ...fields } : product
-      )
-    );
-  }
-
-  // grava o estoque via serviço; só atualiza a tela se o "backend" aceitar
-  async function handleSaveStock(productId, stock) {
-    await updateStock(productId, stock);
-    handleSaveProduct(productId, { stock });
-  }
-
   // abas: as categorias base + qualquer outra que apareça nos produtos
   const categories = [
     ...new Set([...BASE_CATEGORIES, ...productList.map((p) => p.category)]),
@@ -182,40 +126,18 @@ export function HomePage() {
       ? productList
       : productList.filter((product) => product.category === selectedCategory);
 
-  // atualiza e persiste a média de avaliação do produto
-  function handleRate(productId, value) {
-    setRatingOverrides((prev) => {
-      const product = productList.find((item) => item.id === productId);
-      if (!product) return prev;
+  // grava a avaliação no banco (POST /api/products/{id}/avaliacoes) e
+  // atualiza a média na tela com os totais devolvidos pelo backend
+  async function handleRate(productId, value) {
+    const updated = await productService.rate(productId, value);
+    const rating = ratingFrom(updated);
 
-      const current = prev[productId] || {
-        rating: product.rating || 0,
-        count: product.ratingCount || 0,
-      };
-
-      const newCount = current.count + 1;
-      const newRating =
-        (current.rating * current.count + value) / newCount;
-
-      const updatedRatings = {
-        ...prev,
-        [productId]: {
-          rating: newRating,
-          count: newCount,
-        },
-      };
-
-      try {
-        localStorage.setItem(
-          RATINGS_STORAGE_KEY,
-          JSON.stringify(updatedRatings)
-        );
-      } catch (error) {
-        console.error("Não foi possível salvar a avaliação:", error);
-      }
-
-      return updatedRatings;
-    });
+    setProductList((current) =>
+      current.map((product) => (product.id === productId ? { ...product, ...rating } : product))
+    );
+    setSelectedProduct((current) =>
+      current && current.id === productId ? { ...current, ...rating } : current
+    );
   }
 
   // adiciona um item (produto + tamanho + aroma já escolhidos no card);
@@ -277,68 +199,49 @@ export function HomePage() {
   async function finalizeOrder() {
     if (cart.length === 0 || isFinalizingOrder) return;
 
+    // o pedido é gravado no banco em nome do usuário: precisa estar logado
+    if (!authService.getSession()) {
+      window.alert("Entre na sua conta para finalizar o pedido. Seu carrinho fica guardado.");
+      navigate("/login");
+      return;
+    }
+
+    // confere o estoque mostrado na tela antes de enviar (o backend confere de novo)
     const quantitiesByProduct = cart.reduce((result, item) => {
-      result[item.productId] =
-        (result[item.productId] || 0) + item.quantity;
+      result[item.productId] = (result[item.productId] || 0) + item.quantity;
       return result;
     }, {});
+    for (const [productId, quantity] of Object.entries(quantitiesByProduct)) {
+      const product = productList.find((item) => String(item.id) === String(productId));
+      if (!product) {
+        window.alert("Um dos produtos do carrinho não está mais disponível.");
+        return;
+      }
+      if (product.stockKnown && Number(product.stock) < quantity) {
+        window.alert(`Estoque insuficiente para o produto "${product.name}".`);
+        return;
+      }
+    }
 
     setIsFinalizingOrder(true);
 
     try {
-      const updatedStock = {};
-
-      for (const [productId, quantity] of Object.entries(
-        quantitiesByProduct
-      )) {
-        const product = productList.find(
-          (item) => String(item.id) === String(productId)
-        );
-
-        if (!product) {
-          throw new Error("Um dos produtos do carrinho não foi encontrado.");
-        }
-
-        const currentStock = Number(product.stock);
-        const newStock = currentStock - quantity;
-
-        if (!Number.isFinite(currentStock) || newStock < 0) {
-          throw new Error(
-            `Estoque insuficiente para o produto "${product.name}".`
-          );
-        }
-
-        await updateStock(productId, newStock);
-        updatedStock[productId] = newStock;
-      }
-
-      setProductList((previousProducts) =>
-        previousProducts.map((product) =>
-          Object.prototype.hasOwnProperty.call(updatedStock, product.id)
-            ? { ...product, stock: updatedStock[product.id] }
-            : product
-        )
-      );
-
-      const savedStock = readLocalStorage(STOCK_STORAGE_KEY, {});
-      const nextStock = { ...savedStock, ...updatedStock };
-      localStorage.setItem(STOCK_STORAGE_KEY, JSON.stringify(nextStock));
-
-      const total = cart.reduce(
-        (sum, item) => sum + item.price * item.quantity,
-        0
-      );
-
-      const newOrder = createOrder(cart, total);
+      // POST /api/pedidos: grava no MongoDB, dá baixa no estoque e gera a senha
+      const newOrder = await orderService.create(cart);
 
       setOrder(newOrder);
       setCart([]);
       setIsConfirmationPopupOpen(true);
+      loadProducts(); // estoque atualizado vem do banco
     } catch (error) {
       console.error("Não foi possível concluir o pedido:", error);
-      window.alert(
-        error.message || "Não foi possível concluir o pedido."
-      );
+      if (error.response && error.response.status === 401) {
+        authService.logout();
+        window.alert(orderErrorMessage(error));
+        navigate("/login");
+        return;
+      }
+      window.alert(orderErrorMessage(error));
     } finally {
       setIsFinalizingOrder(false);
     }
@@ -363,11 +266,10 @@ export function HomePage() {
       <Header
         cartCount={cart.length}
         toggleCart={toggleCart}
-        adminUser={adminUser}
-        onAdminClick={() =>
-          adminUser ? setIsAdminModalOpen(true) : navigate("/login")
-        }
+        session={session}
+        onAccountClick={() => navigate("/login")}
         onPanelClick={() => navigate("/admin")}
+        onOrdersClick={() => navigate("/meus-pedidos")}
       />
 
       <div className="mx-auto max-w-[1240px] px-5 pb-20 pt-10 sm:px-14">
@@ -449,7 +351,6 @@ export function HomePage() {
                 key={product.id}
                 product={product}
                 onOpen={setSelectedProduct}
-                ratingOverride={ratingOverrides[product.id]}
               />
             ))}
           </div>
@@ -461,7 +362,7 @@ export function HomePage() {
           product={selectedProduct}
           onClose={() => setSelectedProduct(null)}
           addToCart={addToCart}
-          ratingOverride={ratingOverrides[selectedProduct.id]}
+          isLoggedIn={!!session}
           onRate={handleRate}
         />
       )}
@@ -470,6 +371,7 @@ export function HomePage() {
         <OrderConfirmationPopup
           order={order}
           onClose={() => setIsConfirmationPopupOpen(false)}
+          onViewOrders={() => navigate("/meus-pedidos")}
         />
       )}
 
@@ -484,25 +386,6 @@ export function HomePage() {
         order={order}
         startNewOrder={startNewOrder}
       />
-
-      {isAdminModalOpen && (
-        <AdminLoginModal
-          adminUser={adminUser}
-          onClose={() => setIsAdminModalOpen(false)}
-          onLoginSuccess={() => navigate("/admin")}
-        />
-      )}
-
-      {adminUser && (
-        <AdminPanel
-          isOpen={isAdminPanelOpen}
-          onClose={() => setIsAdminPanelOpen(false)}
-          products={productList}
-          categories={categories}
-          onSaveProduct={handleSaveProduct}
-          onSaveStock={handleSaveStock}
-        />
-      )}
 
       <WhatsAppButton />
       <ThemeToggle />

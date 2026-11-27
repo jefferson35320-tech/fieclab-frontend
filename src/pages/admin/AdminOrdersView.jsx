@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Eye, RefreshCw, Server, HardDrive } from "lucide-react";
+import { Eye, RefreshCw, Server } from "lucide-react";
 
-import { ORDER_STATUSES, orderService } from "../../services/order-service";
+import {
+  ORDER_STATUSES,
+  allowedStatuses,
+  orderErrorMessage,
+  orderService,
+} from "../../services/order-service";
 
 const selectClass =
   "w-full rounded-full border border-line bg-page px-3 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25";
@@ -27,15 +32,14 @@ function statusLabel(value) {
 }
 
 function statusClass(value) {
-  if (value === "CONCLUIDO") return "bg-success/15 text-success";
+  if (value === "ENTREGUE" || value === "PAGO") return "bg-success/15 text-success";
   if (value === "CANCELADO") return "bg-danger/15 text-danger";
   if (value === "ENVIADO") return "bg-primary-light text-primary-dark";
   return "bg-warning/15 text-warning";
 }
 
-export default function AdminOrdersView() {
+export default function AdminOrdersView({ onStockChanged }) {
   const [orders, setOrders] = useState([]);
-  const [source, setSource] = useState("backend");
   const [state, setState] = useState("loading");
   const [error, setError] = useState("");
   const [filterStatus, setFilterStatus] = useState("TODOS");
@@ -47,9 +51,7 @@ export default function AdminOrdersView() {
     setState("loading");
     setError("");
     try {
-      const result = await orderService.findAll();
-      setOrders(result.orders);
-      setSource(result.source);
+      setOrders(await orderService.findAll());
       setState("ready");
     } catch (err) {
       const status = err.response?.status;
@@ -67,14 +69,24 @@ export default function AdminOrdersView() {
   }, []);
 
   async function handleStatusChange(order, nextStatus) {
+    if (nextStatus === order.status) return;
+    if (
+      nextStatus === "CANCELADO" &&
+      !window.confirm(`Cancelar o pedido ${order.orderCode}? O estoque dos itens será devolvido.`)
+    ) {
+      return;
+    }
+    setError("");
     setUpdatingId(order.id);
     try {
       const updated = await orderService.updateStatus(order, nextStatus);
+      // cancelar devolve os itens ao estoque no backend: recarrega os produtos
+      if (nextStatus === "CANCELADO" && onStockChanged) onStockChanged();
       setOrders((current) =>
         current.map((item) => (item.id === order.id ? { ...item, ...updated } : item))
       );
-    } catch {
-      setError("Não foi possível atualizar o status do pedido.");
+    } catch (err) {
+      setError(orderErrorMessage(err));
     } finally {
       setUpdatingId(null);
     }
@@ -185,18 +197,14 @@ export default function AdminOrdersView() {
       {state === "ready" && (
         <>
           <div className="flex items-center gap-2 text-xs font-semibold text-muted">
-            {source === "backend" ? (
-              <>
-                <Server className="h-4 w-4 text-success" />
-                Pedidos carregados do banco de dados
-              </>
-            ) : (
-              <>
-                <HardDrive className="h-4 w-4 text-warning" />
-                Pedidos locais: a rota /api/orders ainda não está disponível no backend
-              </>
-            )}
+            <Server className="h-4 w-4 text-success" />
+            Pedidos carregados do banco de dados
           </div>
+          {error && (
+            <p role="alert" className="m-0 rounded-brand-sm bg-danger/10 px-4 py-3 text-sm font-semibold text-danger">
+              {error}
+            </p>
+          )}
 
           <div className="overflow-x-auto rounded-brand border border-line bg-surface">
             <table className="w-full min-w-[860px] border-collapse text-left text-sm">
@@ -235,13 +243,17 @@ export default function AdminOrdersView() {
                     <td className="px-4 py-4">
                       <select
                         value={order.status}
-                        disabled={updatingId === order.id}
+                        disabled={
+                          updatingId === order.id || allowedStatuses(order.status).length === 1
+                        }
                         onChange={(event) =>
                           handleStatusChange(order, event.target.value)
                         }
                         className={`${selectClass} w-auto text-xs font-semibold`}
                       >
-                        {ORDER_STATUSES.map((status) => (
+                        {ORDER_STATUSES.filter((status) =>
+                          allowedStatuses(order.status).includes(status.value)
+                        ).map((status) => (
                           <option key={status.value} value={status.value}>
                             {status.label}
                           </option>
@@ -312,9 +324,6 @@ export default function AdminOrdersView() {
               {selectedOrder.customerEmail && (
                 <p className="m-0 mt-1 text-muted">{selectedOrder.customerEmail}</p>
               )}
-              {selectedOrder.customerPhone && (
-                <p className="m-0 mt-1 text-muted">{selectedOrder.customerPhone}</p>
-              )}
               <p className="m-0 mt-1 text-muted">{formatDate(selectedOrder.createdAt)}</p>
             </div>
 
@@ -330,8 +339,6 @@ export default function AdminOrdersView() {
                   </div>
                   <p className="m-0 mt-1 text-xs text-muted">
                     {item.quantity} × {formatPrice(item.unitPrice)}
-                    {item.size ? ` · ${item.size}` : ""}
-                    {item.scent ? ` · ${item.scent}` : ""}
                   </p>
                 </li>
               ))}

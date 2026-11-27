@@ -28,6 +28,8 @@ function toDraft(product) {
     fispq: product.fispq || "",
     dataFabricacao: product.dataFabricacao || "",
     validade: product.validade || "",
+    valorAvaliacaoTotal: product.valorAvaliacaoTotal || 0,
+    avaliacaoTotais: product.avaliacaoTotais || 0,
   };
 }
 
@@ -47,6 +49,9 @@ function toPayload(draft) {
       quantidade: Number(draft.quantidade) || 0,
       quantidadeMinima: Number(draft.quantidadeMinima) || 0,
     },
+    // obrigatórios no ProductDTO (primitivos); mantém as avaliações existentes
+    valorAvaliacaoTotal: Number(draft.valorAvaliacaoTotal) || 0,
+    avaliacaoTotais: Number(draft.avaliacaoTotais) || 0,
   };
 }
 
@@ -60,7 +65,11 @@ function mergeUpdated(product, updated) {
     categoria: updated.categoria ?? product.categoria,
     category: typeLabel(updated.categoria ?? product.categoria),
     imagem: updated.imagem || "",
-    image: imageSrc(updated.imagem),
+    // mesma chave no S3 = mesma foto; chave nova = busca a URL de novo
+    image:
+      updated.imagem && updated.imagem === product.imagem
+        ? product.image
+        : imageSrc(updated.imagem),
     fispq: updated.fispq || "",
     dataFabricacao: updated.dataFabricacao ?? product.dataFabricacao,
     validade: updated.validade ?? product.validade,
@@ -83,6 +92,7 @@ export default function AdminProductManager({ products, onProductsChange }) {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [imageFile, setImageFile] = useState(null);
 
   const visibleProducts = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -110,6 +120,7 @@ export default function AdminProductManager({ products, onProductsChange }) {
     setEditingId(null);
     setDraft(null);
     setFormError("");
+    setImageFile(null);
   }
 
   async function saveProduct() {
@@ -126,11 +137,32 @@ export default function AdminProductManager({ products, onProductsChange }) {
     setSaving(true);
     setFormError("");
     try {
-      const updated = await productService.update(editingId, toPayload(draft));
+      let updated = await productService.update(editingId, toPayload(draft));
+      let newImageUrl = null;
+
+      // foto nova: POST /api/products/{id}/image (vai para o S3) e pega a URL nova
+      if (imageFile) {
+        try {
+          const result = await productService.uploadImageAndGetUrl(editingId, imageFile);
+          updated = result.product;
+          newImageUrl = result.url;
+        } catch {
+          setFormError("Produto salvo, mas a foto não foi enviada. Tente de novo.");
+          onProductsChange((current) =>
+            current.map((product) =>
+              product.id === editingId ? mergeUpdated(product, updated) : product
+            )
+          );
+          return;
+        }
+      }
+
       onProductsChange((current) =>
-        current.map((product) =>
-          product.id === editingId ? mergeUpdated(product, updated) : product
-        )
+        current.map((product) => {
+          if (product.id !== editingId) return product;
+          const merged = mergeUpdated(product, updated);
+          return newImageUrl ? { ...merged, image: newImageUrl } : merged;
+        })
       );
       cancelEditing();
     } catch (error) {
@@ -407,12 +439,12 @@ export default function AdminProductManager({ products, onProductsChange }) {
               />
             </label>
             <label className={labelClass}>
-              Imagem (nome do arquivo ou URL)
+              {draft.imagem ? "Trocar foto" : "Enviar foto"}
               <input
+                type="file"
+                accept="image/*"
                 className={inputClass}
-                placeholder="abc123.jpg"
-                value={draft.imagem}
-                onChange={(event) => setDraft({ ...draft, imagem: event.target.value })}
+                onChange={(event) => setImageFile(event.target.files?.[0] || null)}
               />
             </label>
             <label className={labelClass}>

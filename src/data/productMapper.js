@@ -1,12 +1,10 @@
-import api from "../config/api";
-
 // Converte o produto que vem do backend (ProductDTO) para o formato que as
 // telas (card, modal, carrinho, painel admin) já usam.
 //
 // ProductDTO: { id, name, price, description, ativo, dataFabricacao, validade,
 //               fispq, imagem, categoria, estoque: { quantidade, quantidadeMinima } }
 //
-// O banco ainda NÃO tem: avaliação, tamanhos, aromas e modo de uso. Para esses
+// O banco ainda NÃO tem: tamanhos, aromas e modo de uso. Para esses
 // campos usamos valores padrão, assim a tela não quebra.
 
 // valores do enum Categoria do backend -> texto mostrado na loja
@@ -23,14 +21,22 @@ export function typeLabel(categoria) {
   return found ? found.label : categoria || "Outros";
 }
 
-// O backend guarda em "imagem" só o nome do arquivo (ex.: "abc123.jpg") ou uma
-// URL completa. Se for só o nome, montamos o endereço em cima da URL da API.
-// O backend serve as imagens (rota pública) em /images/<arquivo>.
+// O backend guarda em "imagem" a chave do arquivo no S3 (ex.: "abc123.jpg") ou
+// uma URL completa (produtos importados por CSV). A chave sozinha não abre no
+// navegador: a URL real vem de GET /api/products/{id}/image
+// (productService.getImageUrl / withImageUrls). Aqui só aproveitamos o que já
+// for URL completa.
 export function imageSrc(imagem) {
   if (!imagem) return "";
   if (/^(https?:)?\/\//.test(imagem) || imagem.startsWith("data:")) return imagem;
-  const base = String(api.defaults.baseURL || "").replace(/\/$/, "");
-  return `${base}/images/${imagem}`;
+  return "";
+}
+
+// média de estrelas a partir dos totais gravados no banco
+export function ratingFrom(p) {
+  const total = Number(p.valorAvaliacaoTotal) || 0;
+  const count = Number(p.avaliacaoTotais) || 0;
+  return { rating: count > 0 ? total / count : 0, ratingCount: count };
 }
 
 export function mapApiProduct(p) {
@@ -46,7 +52,7 @@ export function mapApiProduct(p) {
     ativo: p.ativo !== false,
     categoria: p.categoria,
     category: typeLabel(p.categoria),
-    image: p.imagem,
+    image: imageSrc(p.imagem),
     imagem: p.imagem || "",
     dataFabricacao: p.dataFabricacao,
     validade: p.validade,
@@ -54,14 +60,15 @@ export function mapApiProduct(p) {
     stock: hasStock ? p.estoque.quantidade : 0,
     stockMin: hasStock ? p.estoque.quantidadeMinima : 0,
     stockKnown: hasStock,
+    valorAvaliacaoTotal: Number(p.valorAvaliacaoTotal) || 0,
+    avaliacaoTotais: Number(p.avaliacaoTotais) || 0,
 
     // --- o produto vendável (preço único do banco) ---
     sizes: [{ id: "unidade", label: "Unidade", price }],
 
     // --- ainda não existem no banco: valores padrão ---
     icon: categoria ? categoria.icon : "📦",
-    rating: 0,
-    ratingCount: 0,
+    ...ratingFrom(p),
     aromas: [],
     variantImages: {},
     howToUse: "",

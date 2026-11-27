@@ -2,6 +2,15 @@ import api from "../config/api";
 
 const BASE_URL = "/api/products";
 
+// a URL do S3 é temporária (30 min no backend); guardamos por 25 min
+const IMAGE_URL_TTL_MS = 25 * 60 * 1000;
+const imageUrlCache = new Map();
+
+function forgetImageUrl(id) {
+  imageUrlCache.delete(`${id}|false`);
+  imageUrlCache.delete(`${id}|true`);
+}
+
 export const productService = {
   /**
    * Lista produtos com paginação
@@ -69,28 +78,71 @@ export const productService = {
     const response = await api.post(`${BASE_URL}/${id}/image`, body, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
+    forgetImageUrl(id);
     return response.data;
   },
 
   /**
-   * Retorna a URL direta da imagem do produto (use quando o GET for público)
-   * @param {string} id - UUID do produto
+   * Pede ao backend a URL da imagem no S3: GET /api/products/{id}/image
+   * O backend devolve { url } com um link temporário (vale 30 min).
+   * @param {string} id - id do produto
+   * @param {boolean} thumb - true para a miniatura (150x150)
    */
-  getImageUrl(id) {
+  async getImageUrl(id, thumb = false) {
     if (!id) return '';
-    const host = api.defaults.baseURL || '';
-    return `${host}${BASE_URL}/${id}/image`;
+    const key = `${id}|${thumb}`;
+    const cached = imageUrlCache.get(key);
+    if (cached && cached.expires > Date.now()) return cached.url;
+
+    const response = await api.get(`${BASE_URL}/${id}/image`, { params: { thumb } });
+    const url = (response.data && response.data.url) || '';
+    imageUrlCache.set(key, { url, expires: Date.now() + IMAGE_URL_TTL_MS });
+    return url;
   },
 
   /**
-   * Busca a imagem via Axios (com interceptor JWT) e gera uma URL temporária
-   * @param {string} id - UUID do produto
+   * Preenche `image` de cada produto (já mapeado) com a URL do S3.
+   * Produtos sem imagem, ou cuja imagem falhar, ficam com image = "".
    */
-  async getImage(id) {
-    const response = await api.get(`${BASE_URL}/${id}/image`, {
-      responseType: 'blob',
-    });
-    return URL.createObjectURL(response.data);
+  async withImageUrls(products, thumb = false) {
+    return Promise.all(
+      products.map(async (product) => {
+        if (!product.imagem) return { ...product, image: '' };
+        try {
+          return { ...product, image: await productService.getImageUrl(product.id, thumb) };
+        } catch {
+          return { ...product, image: '' };
+        }
+      })
+    );
+  },
+
+  /**
+   * Envia a foto e já devolve o produto atualizado com a nova URL do S3
+   */
+  async uploadImageAndGetUrl(id, file) {
+    const updated = await productService.uploadImage(id, file);
+    forgetImageUrl(id);
+    const url = await productService.getImageUrl(id).catch(() => '');
+    return { product: updated, url };
+  },
+
+  /**
+   * Registra uma avaliação (0.5 a 5, em passos de 0.5): POST /api/products/{id}/avaliacoes
+   * O backend soma no banco e devolve o produto com os novos totais.
+   */
+  async rate(id, estrelas) {
+    const response = await api.post(`${BASE_URL}/${id}/avaliacoes`, { estrelas });
+    return response.data;
+  },
+
+  /**
+   * Situação do usuário logado: GET /api/products/{id}/avaliacoes/minha
+   * -> { podeAvaliar, jaAvaliou, comprou, estrelas }
+   */
+  async myRating(id) {
+    const response = await api.get(`${BASE_URL}/${id}/avaliacoes/minha`);
+    return response.data;
   },
 
   // nomes usados pela ProductDetailPage

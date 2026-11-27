@@ -5,6 +5,7 @@ import ProductDetailPage from "./pages/product-datail/ProductDetailPage";
 import { OAuthRedirectPage } from "./OAuthRedirectPage";
 import { LoginPage } from "./pages/login/LoginPage";
 import AdminPage from "./pages/admin/AdminPage";
+import MyOrdersPage from "./pages/my-orders/MyOrdersPage";
 
 function App() {
   return (
@@ -17,6 +18,7 @@ function App() {
           <Route path="/product/:id" element={<ProductDetailPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/admin" element={<AdminPage />} />
+          <Route path="/meus-pedidos" element={<MyOrdersPage />} />
           <Route path="/oauth2/redirect" element={<OAuthRedirectPage />} />
         </Routes>
       </Router>

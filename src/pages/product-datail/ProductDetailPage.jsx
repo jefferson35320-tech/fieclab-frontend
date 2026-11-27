@@ -16,7 +16,7 @@ const DANGER_BUTTON =
   "inline-flex cursor-pointer items-center gap-2 rounded-full border border-danger bg-transparent px-6 py-2.5 font-body text-[14px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:cursor-not-allowed disabled:opacity-60";
 
 function ProductDetailPage() {
-  // o :id vem da URL (rota /products/:id)
+  // o :id vem da URL (rota /product/:id)
   const { id } = useParams();
   const navigate = useNavigate();
 
@@ -27,6 +27,9 @@ function ProductDetailPage() {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [imageUrl, setImageUrl] = useState("");
+  const [imageFile, setImageFile] = useState(null);
+  const [imageError, setImageError] = useState("");
 
   // busca o produto no backend sempre que o id da URL mudar
   useEffect(() => {
@@ -51,6 +54,25 @@ function ProductDetailPage() {
     };
   }, [id]);
 
+  // URL da foto no S3: GET /api/products/{id}/image (muda quando a imagem muda)
+  const imageKey = product?.imagem;
+  useEffect(() => {
+    let cancelled = false;
+    setImageUrl("");
+    if (!imageKey) return undefined;
+
+    productService
+      .getImageUrl(id)
+      .then((url) => {
+        if (!cancelled) setImageUrl(url);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, imageKey]);
+
   function handleChange(field, value) {
     setForm((previous) => ({ ...previous, [field]: value }));
     setErrors((previous) => ({ ...previous, [field]: undefined }));
@@ -59,6 +81,8 @@ function ProductDetailPage() {
   function handleCancel() {
     setForm(toForm(product));
     setErrors({});
+    setImageFile(null);
+    setImageError("");
     setEditing(false);
   }
 
@@ -73,10 +97,21 @@ function ProductDetailPage() {
 
     setSaving(true);
     try {
-      const updated = await productService.updateProduct(id, {
-        ...toPayload(form),
+      let updated = await productService.updateProduct(id, {
+        ...toPayload(form, product),
         id,
       });
+
+      // foto nova: POST /api/products/{id}/image (vai para o S3)
+      if (imageFile) {
+        try {
+          updated = await productService.uploadImage(id, imageFile);
+        } catch {
+          setImageError("Os dados foram salvos, mas a foto não foi enviada.");
+        }
+      }
+
+      setImageFile(null);
       setProduct(updated);
       setForm(toForm(updated));
       setEditing(false);
@@ -90,7 +125,7 @@ function ProductDetailPage() {
   async function handleDelete() {
     try {
       await productService.deleteProduct(id);
-      navigate("/");
+      navigate("/home");
     } catch {
       /* erro já mostrado pelo interceptor */
     } finally {
@@ -98,13 +133,13 @@ function ProductDetailPage() {
     }
   }
 
-  const typeLabel = PRODUCT_TYPES.find((type) => type.value === product?.type)?.label;
+  const typeLabel = PRODUCT_TYPES.find((type) => type.value === product?.categoria)?.label;
 
   return (
     <div className="min-h-screen bg-page">
       <div className="mx-auto max-w-3xl px-5 pb-20 pt-10">
         <Link
-          to="/"
+          to="/home"
           className="mb-6 inline-flex items-center gap-2 font-body text-[14px] font-semibold text-primary-dark no-underline hover:underline"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -134,15 +169,32 @@ function ProductDetailPage() {
             </div>
 
             <div className="rounded-brand border border-line bg-surface p-5 shadow-brand-sm sm:p-7">
-              {product.id && (
+              {imageUrl && (
                 <img
-                  src={product.image}
+                  src={imageUrl}
                   alt={product.name}
                   className="mb-6 h-48 w-full rounded-brand object-cover"
                   onError={(event) => {
                     event.currentTarget.style.display = "none";
                   }}
                 />
+              )}
+
+              {editing && (
+                <label className="mb-5 block text-[13px] font-semibold text-ink">
+                  {product.imagem ? "Trocar foto" : "Enviar foto"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="mt-1.5 block w-full text-sm text-muted"
+                    onChange={(event) => setImageFile(event.target.files?.[0] || null)}
+                  />
+                </label>
+              )}
+              {imageError && (
+                <p role="alert" className="m-0 mb-4 text-[13px] font-semibold text-danger">
+                  {imageError}
+                </p>
               )}
 
               <ProductForm

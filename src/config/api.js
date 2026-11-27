@@ -1,30 +1,4 @@
 import axios from "axios";
-/*
-// instância única do axios: todas as chamadas ao backend passam por aqui
-const api = axios.create({
-  // endereço do backend; pode ser trocado pela variável REACT_APP_API_URL (arquivo .env)
-  baseURL: (process.env.REACT_APP_API_URL || "http://localhost:8080").replace(
-    /\/$/,
-    ""
-  ),
-  headers: { "Content-Type": "application/json" },
-  timeout: 15000,
-});
-
-// se existir um token de login salvo, manda no cabeçalho
-// (hoje o backend exige token para acessar /api/products)
-api.interceptors.request.use((config) => {
-  try {
-    const token = localStorage.getItem("fieclab-token");
-    if (token) config.headers.Authorization = `Bearer ${token}`;
-  } catch {
-  }
-  return config;
-});
-
-export default api;
-*/
-
 
 const api = axios.create({
   baseURL: process.env.REACT_APP_API_URL || 'https://o3l1ibqnmb.execute-api.us-east-1.amazonaws.com/fieclab',

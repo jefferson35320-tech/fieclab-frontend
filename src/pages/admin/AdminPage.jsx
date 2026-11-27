@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
   ArrowLeft,
   ClipboardList,
@@ -11,7 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-import { auth } from "../../firebase.config";
+import { authService } from "../../services/auth-service";
 import { extractList, mapApiProduct } from "../../data/productMapper";
 import { productService } from "../../services/productService";
 import Logo from "../../components/Logo";
@@ -27,20 +26,21 @@ const MENU = [
 
 export function AdminPage() {
   const navigate = useNavigate();
-  const [adminUser, setAdminUser] = useState(undefined);
+  // sessão vem do token JWT do backend (claim "role")
+  const [session] = useState(() => authService.getSession());
+  const adminUser = session && session.isAdmin ? session : null;
   const [activeView, setActiveView] = useState("overview");
   const [products, setProducts] = useState([]);
   const [productsStatus, setProductsStatus] = useState("loading");
   const [productsError, setProductsError] = useState("");
-
-  useEffect(() => onAuthStateChanged(auth, setAdminUser), []);
 
   async function loadProducts() {
     setProductsStatus("loading");
     setProductsError("");
     try {
       const data = await productService.findAll({ page: 0, size: 100, sort: "name" });
-      setProducts(extractList(data).map(mapApiProduct));
+      const list = extractList(data).map(mapApiProduct);
+      setProducts(await productService.withImageUrls(list, true));
       setProductsStatus("ready");
     } catch (error) {
       const status = error.response?.status;
@@ -57,17 +57,9 @@ export function AdminPage() {
     if (adminUser) loadProducts();
   }, [adminUser]);
 
-  async function handleLogout() {
-    await signOut(auth);
+  function handleLogout() {
+    authService.logout();
     navigate("/login");
-  }
-
-  if (adminUser === undefined) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-page">
-        <p className="text-sm text-muted">Verificando acesso administrativo...</p>
-      </div>
-    );
   }
 
   if (!adminUser) {
@@ -82,15 +74,20 @@ export function AdminPage() {
               Acesso restrito
             </h1>
             <p className="mb-6 mt-2 text-sm text-muted">
-              Entre com uma conta de administrador para gerenciar pedidos e produtos.
+              {session
+                ? `A conta ${session.email} não tem permissão de administrador.`
+                : "Entre com uma conta de administrador para gerenciar pedidos e produtos."}
             </p>
             <div className="flex flex-col gap-3">
               <button
                 type="button"
-                onClick={() => navigate("/login", { state: { openAdmin: true } })}
+                onClick={() => {
+                  if (session) authService.logout();
+                  navigate("/login");
+                }}
                 className="rounded-full bg-primary px-5 py-3 text-sm font-bold text-white transition hover:bg-primary-dark"
               >
-                Entrar como administrador
+                {session ? "Entrar com outra conta" : "Entrar"}
               </button>
               <button
                 type="button"
@@ -128,7 +125,10 @@ export function AdminPage() {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden text-sm text-muted md:inline">{adminUser.email}</span>
+            <span className="hidden text-sm text-muted md:inline">
+              {adminUser.name || adminUser.email}
+              {adminUser.role === "ROLE_SUPER_ADMIN" ? " · Super admin" : " · Admin"}
+            </span>
             <button
               type="button"
               onClick={handleLogout}
@@ -243,7 +243,7 @@ export function AdminPage() {
             </div>
           )}
 
-          {activeView === "orders" && <AdminOrdersView />}
+          {activeView === "orders" && <AdminOrdersView onStockChanged={loadProducts} />}
 
           {activeView === "products" && (
             <>

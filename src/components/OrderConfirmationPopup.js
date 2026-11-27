@@ -1,4 +1,4 @@
-function OrderConfirmationPopup({ order, onClose }) {
+function OrderConfirmationPopup({ order, onClose, onViewOrders }) {
   return (
     <div
       className="fixed inset-0 z-40 flex animate-fadeIn items-center justify-center bg-[#0b2822]/45 p-6 backdrop-blur-[2px]"
@@ -48,6 +48,16 @@ function OrderConfirmationPopup({ order, onClose }) {
         >
           Entendi
         </button>
+
+        {onViewOrders && (
+          <button
+            type="button"
+            className="mt-2.5 w-full rounded-full border border-line bg-transparent px-4 py-[10px] font-body text-sm font-semibold text-primary-dark transition hover:bg-primary-light"
+            onClick={onViewOrders}
+          >
+            Ver meus pedidos
+          </button>
+        )}
       </div>
     </div>
   );

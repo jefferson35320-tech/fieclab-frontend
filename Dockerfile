@@ -1,8 +1,8 @@
 # Estágio 1: Build
-FROM node:18-alpine AS build
+FROM node:20-alpine AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 # 1. Declare os ARGs recebidos do GitHub Actions
 ARG REACT_APP_FIREBASE_API_KEY

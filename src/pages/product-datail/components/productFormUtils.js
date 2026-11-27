@@ -1,38 +1,44 @@
-export const PRODUCT_TYPES = [
-  { value: "CABELO", label: "Cabelo" },
-  { value: "PELE", label: "Pele" },
-  { value: "PERFUME", label: "Perfume" },
-];
+import { CATEGORIAS } from "../../../data/productMapper";
 
-// produto do backend -> valores dos campos do formulário (inputs trabalham com texto)
+// mesmas categorias do enum Categoria do backend
+export const PRODUCT_TYPES = CATEGORIAS;
+
+// ProductDTO do backend -> valores dos campos do formulário (inputs trabalham com texto)
 export function toForm(product) {
   return {
     name: product.name ?? "",
     price: product.price ?? "",
     description: product.description ?? "",
-    imageUrl: product.imageUrl ?? "",
-    type: product.type ?? "",
-    batch: product.batch ?? "",
-    mfgDate: product.mfgDate ?? "",
-    expDate: product.expDate ?? "",
-    supplierId: product.supplierId ?? "",
+    categoria: product.categoria ?? "",
+    ativo: product.ativo !== false,
+    dataFabricacao: product.dataFabricacao ?? "",
+    validade: product.validade ?? "",
+    fispq: product.fispq ?? "",
+    quantidade: String(product.estoque?.quantidade ?? 0),
+    quantidadeMinima: String(product.estoque?.quantidadeMinima ?? 0),
   };
 }
 
-// valores do formulário -> corpo que o backend espera (números e datas no formato certo)
-export function toPayload(form) {
-  const toNumber = (value) => (value === "" ? null : Number(value));
-
+// valores do formulário -> corpo no formato do ProductDTO
+// `original` preserva campos que o formulário não edita (ex.: imagem)
+export function toPayload(form, original = {}) {
   return {
     name: form.name.trim(),
-    price: toNumber(form.price),
+    price: Number(form.price),
     description: form.description.trim() || null,
-    imageUrl: form.imageUrl.trim() || null,
-    type: form.type,
-    batch: toNumber(form.batch),
-    mfgDate: form.mfgDate || null, // "yyyy-MM-dd"
-    expDate: form.expDate || null,
-    supplierId: toNumber(form.supplierId),
+    ativo: form.ativo,
+    dataFabricacao: form.dataFabricacao || null, // "yyyy-MM-dd"
+    validade: form.validade || null,
+    fispq: form.fispq.trim() || null,
+    imagem: original.imagem ?? null,
+    categoria: form.categoria,
+    estoque: {
+      quantidade: Number(form.quantidade) || 0,
+      quantidadeMinima: Number(form.quantidadeMinima) || 0,
+    },
+    // obrigatórios no ProductDTO (primitivos); mantém as avaliações existentes
+    valorAvaliacaoTotal: Number(original.valorAvaliacaoTotal) || 0,
+    avaliacaoTotais: Number(original.avaliacaoTotais) || 0,
   };
 }
 
@@ -41,15 +47,18 @@ export function validate(form) {
   const errors = {};
 
   if (!form.name.trim()) errors.name = "Informe o nome do produto.";
-  if (form.price === "" || Number(form.price) < 0) {
+  if (form.price === "" || !(Number(form.price) >= 0)) {
     errors.price = "Informe um preço válido (0 ou mais).";
   }
-  if (!form.type) errors.type = "Escolha o tipo do produto.";
-  if (form.batch !== "" && Number(form.batch) < 0) {
-    errors.batch = "O lote não pode ser negativo.";
+  if (!form.categoria) errors.categoria = "Escolha a categoria do produto.";
+  if (Number(form.quantidade) < 0) {
+    errors.quantidade = "O estoque não pode ser negativo.";
   }
-  if (form.mfgDate && form.expDate && form.expDate < form.mfgDate) {
-    errors.expDate = "A validade não pode ser antes da fabricação.";
+  if (Number(form.quantidadeMinima) < 0) {
+    errors.quantidadeMinima = "O estoque mínimo não pode ser negativo.";
+  }
+  if (form.dataFabricacao && form.validade && form.validade < form.dataFabricacao) {
+    errors.validade = "A validade não pode ser antes da fabricação.";
   }
 
   return errors;
