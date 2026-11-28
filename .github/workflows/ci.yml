@@ -26,7 +26,7 @@ jobs:
           context: .
           # em pull request só compila a imagem; publica apenas em push na main/master
           push: ${{ github.event_name == 'push' }}
-          tags: fieclab/fieclab-frontend:latest
+          tags: fieclab/fieclab-frontend:v4
           build-args: |
             REACT_APP_FIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }}
             REACT_APP_FIREBASE_AUTH_DOMAIN=${{ secrets.FIREBASE_AUTH_DOMAIN }}
