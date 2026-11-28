@@ -2,6 +2,15 @@ import api from '../config/api';
 
 export const userService = {
   /**
+   * Usuário dono do token atual: GET /users/me
+   * -> { id, name, email, position, status, ... }
+   */
+  async getMe() {
+    const response = await api.get('/users/me');
+    return response.data;
+  },
+
+  /**
    * Lista todos os usuários
    */
   async findAll() {

@@ -1,3 +1,5 @@
+import { useUserStore } from "../shared/store/useUserStore";
+
 const TOKEN_KEY = "token";
 
 // papéis vindos do backend (claim "role" do JWT)
@@ -47,6 +49,8 @@ export const authService = {
     } catch {
       // sem localStorage: nada a limpar
     }
+    // dados do usuário vindos do /users/me
+    useUserStore.getState().clearUser();
   },
 
   /** Retorna o token armazenado */
