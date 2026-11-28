@@ -1,19 +1,12 @@
 import { useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+
+import { CATEGORIAS, isCategoriaAtual, mapApiProduct, typeLabel } from "../data/productMapper";
+import { productService } from "../services/productService";
 
 const inputClass =
   "w-full rounded-brand-sm border border-line bg-page px-3 py-2 font-body text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25";
 
 const labelClass = "flex flex-col gap-1.5 text-xs font-semibold text-muted";
-
-function slugify(text) {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 
 function parsePrice(value) {
   return Number(String(value).replace(",", "."));
@@ -21,101 +14,83 @@ function parsePrice(value) {
 
 function buildDraft(product) {
   return {
-    name: product.name,
-    category: product.category,
-    icon: product.icon || "",
-    image: product.image || "",
-    stock: String(product.stock),
-    sizes: product.sizes.map((size) => ({
-      id: size.id,
-      label: size.label,
-      price: String(size.price).replace(".", ","),
-      isNew: false,
-    })),
-    aromas: [...product.aromas],
-    howToUse: product.howToUse || "",
-    storage: product.storage || "",
-    precautions: product.precautions || "",
-    ingredients: product.ingredients || "",
+    name: product.name || "",
+    categoria: product.categoria || CATEGORIAS[0].value,
+    price: String(product.sizes?.[0]?.price ?? "").replace(".", ","),
+    stock: String(product.stock ?? 0),
+    stockMin: String(product.stockMin ?? 0),
+    description: product.description || "",
+    dataFabricacao: product.dataFabricacao || "",
+    validade: product.validade || "",
+    fispq: product.fispq || "",
+    ativo: product.ativo !== false,
   };
 }
 
-function AdminProductEditor({ product, categories, onSave, onSaveStock }) {
+// corpo no formato do ProductDTO (mantém imagem e avaliações do produto)
+function toPayload(draft, product) {
+  return {
+    name: draft.name.trim(),
+    price: parsePrice(draft.price),
+    description: draft.description.trim() || null,
+    ativo: draft.ativo,
+    dataFabricacao: draft.dataFabricacao || null,
+    validade: draft.validade || null,
+    fispq: draft.fispq.trim() || null,
+    imagem: product.imagem || null,
+    categoria: draft.categoria,
+    estoque: {
+      quantidade: Number(draft.stock) || 0,
+      quantidadeMinima: Number(draft.stockMin) || 0,
+    },
+    valorAvaliacaoTotal: Number(product.valorAvaliacaoTotal) || 0,
+    avaliacaoTotais: Number(product.avaliacaoTotais) || 0,
+  };
+}
+
+function describeError(error) {
+  const res = error && error.response;
+  if (!res) return "Sem conexão com o servidor. Tente novamente.";
+  if (res.status === 401 || res.status === 403) {
+    return "Sua sessão não tem permissão para alterar produtos.";
+  }
+  const data = res.data;
+  return (data && (data.detail || data.message)) || "Não foi possível salvar. Tente novamente.";
+}
+
+// Editor de um produto do banco: salva com PUT /api/products/{id}
+// e envia a foto nova (se houver) com POST /api/products/{id}/image (S3)
+function AdminProductEditor({ product, onSaved }) {
   const [draft, setDraft] = useState(() => buildDraft(product));
-  const [aromaInput, setAromaInput] = useState("");
+  const [imageFile, setImageFile] = useState(null);
   const [errors, setErrors] = useState([]);
   const [status, setStatus] = useState({ type: "idle", message: "" });
 
   const saving = status.type === "saving";
-  const categoryOptions = categories.includes(draft.category)
-    ? categories
-    : [...categories, draft.category];
 
   function setField(field, value) {
     setDraft((prev) => ({ ...prev, [field]: value }));
     setStatus({ type: "idle", message: "" });
   }
 
-  function updateSize(index, field, value) {
-    setField(
-      "sizes",
-      draft.sizes.map((size, i) =>
-        i === index ? { ...size, [field]: value } : size,
-      ),
-    );
-  }
-
-  function addSize() {
-    setField("sizes", [
-      ...draft.sizes,
-      { id: "", label: "", price: "", isNew: true },
-    ]);
-  }
-
-  function removeSize(index) {
-    setField(
-      "sizes",
-      draft.sizes.filter((_, i) => i !== index),
-    );
-  }
-
-  function addAroma() {
-    const aroma = aromaInput.trim();
-    if (!aroma) return;
-    if (!draft.aromas.some((a) => a.toLowerCase() === aroma.toLowerCase())) {
-      setField("aromas", [...draft.aromas, aroma]);
-    }
-    setAromaInput("");
-  }
-
-  function removeAroma(aroma) {
-    setField(
-      "aromas",
-      draft.aromas.filter((a) => a !== aroma),
-    );
-  }
-
   function validate() {
     const found = [];
     if (!draft.name.trim()) found.push("Informe o nome do produto.");
-    if (!draft.category.trim()) found.push("Informe a categoria.");
-
+    const price = parsePrice(draft.price);
+    if (draft.price === "" || Number.isNaN(price) || price <= 0) {
+      found.push("Informe um preço válido maior que zero.");
+    }
     const stock = Number(draft.stock);
-    if (draft.stock === "" || !Number.isInteger(stock)) {
-      found.push("O estoque deve ser um número inteiro.");
+    if (draft.stock === "" || !Number.isInteger(stock) || stock < 0) {
+      found.push("O estoque deve ser um número inteiro (0 ou mais).");
     }
-
-    if (draft.sizes.length === 0) {
-      found.push("O produto precisa de pelo menos um tamanho.");
+    const stockMin = Number(draft.stockMin);
+    if (draft.stockMin === "" || !Number.isInteger(stockMin) || stockMin < 0) {
+      found.push("O estoque mínimo deve ser um número inteiro (0 ou mais).");
     }
-    draft.sizes.forEach((size, i) => {
-      const price = parsePrice(size.price);
-      if (!size.label.trim()) found.push(`Tamanho ${i + 1}: informe o nome.`);
-      if (size.price === "" || Number.isNaN(price) || price <= 0) {
-        found.push(`Tamanho ${i + 1}: informe um preço válido.`);
-      }
-    });
-
+    if (draft.dataFabricacao && draft.validade && draft.validade < draft.dataFabricacao) {
+      found.push("A validade não pode ser antes da fabricação.");
+    }
     return found;
   }
 
@@ -126,59 +101,37 @@ function AdminProductEditor({ product, categories, onSave, onSaveStock }) {
     setErrors(found);
     if (found.length > 0) return;
 
-    // gera ids para tamanhos novos (os existentes mantêm o id original,
-    // pois ele é usado nas imagens por variação e nos itens do carrinho)
-    const usedIds = new Set(
-      draft.sizes.filter((s) => !s.isNew).map((s) => s.id),
-    );
-    const sizes = draft.sizes.map((size) => {
-      let id = size.id;
-      if (size.isNew) {
-        const base = slugify(size.label) || "tamanho";
-        id = base;
-        let n = 2;
-        while (usedIds.has(id)) id = `${base}-${n++}`;
-        usedIds.add(id);
-      }
-      return { id, label: size.label.trim(), price: parsePrice(size.price) };
-    });
+    setStatus({ type: "saving", message: "Salvando..." });
+    try {
+      let saved = await productService.update(product.id, toPayload(draft, product));
+      let image = product.image;
 
-    // campos que vivem só no front (por enquanto)
-    onSave({
-      name: draft.name.trim(),
-      category: draft.category.trim(),
-      icon: draft.icon.trim(),
-      image: draft.image.trim(),
-      sizes,
-      aromas: draft.aromas,
-      howToUse: draft.howToUse.trim(),
-      storage: draft.storage.trim(),
-      precautions: draft.precautions.trim(),
-      ingredients: draft.ingredients.trim(),
-    });
-
-    // estoque: passa pelo serviço (ponto de integração com o backend)
-    const newStock = Number(draft.stock);
-    if (newStock !== product.stock) {
-      setStatus({ type: "saving", message: "Salvando estoque..." });
-      try {
-        await onSaveStock(newStock);
-        setStatus({ type: "success", message: "Alterações salvas." });
-      } catch (err) {
-        setStatus({
-          type: "error",
-          message:
-            "Os dados foram salvos, mas não foi possível atualizar o estoque. Tente novamente.",
-        });
+      if (imageFile) {
+        try {
+          const result = await productService.uploadImageAndGetUrl(product.id, imageFile);
+          saved = result.product;
+          image = result.url;
+        } catch {
+          onSaved({ ...mapApiProduct(saved), image });
+          setStatus({
+            type: "error",
+            message: "Os dados foram salvos, mas a foto não foi enviada. Tente novamente.",
+          });
+          return;
+        }
       }
-    } else {
+
+      setImageFile(null);
+      onSaved({ ...mapApiProduct(saved), image });
       setStatus({ type: "success", message: "Alterações salvas." });
+    } catch (err) {
+      setStatus({ type: "error", message: describeError(err) });
     }
   }
 
   function handleReset() {
     setDraft(buildDraft(product));
-    setAromaInput("");
+    setImageFile(null);
     setErrors([]);
     setStatus({ type: "idle", message: "" });
   }
@@ -227,172 +180,137 @@ function AdminProductEditor({ product, categories, onSave, onSaveStock }) {
           Categoria
           <select
             className={inputClass}
-            value={draft.category}
-            onChange={(e) => setField("category", e.target.value)}
+            value={draft.categoria}
+            onChange={(e) => setField("categoria", e.target.value)}
           >
-            {categoryOptions.map((category) => (
-              <option key={category} value={category}>
-                {category}
+            {!isCategoriaAtual(product.categoria) && product.categoria && (
+              <option value={product.categoria}>
+                {typeLabel(product.categoria)} (antiga — escolha uma nova)
+              </option>
+            )}
+            {CATEGORIAS.map((categoria) => (
+              <option key={categoria.value} value={categoria.value}>
+                {categoria.label}
               </option>
             ))}
           </select>
         </label>
 
         <label className={labelClass}>
-          Ícone (emoji)
-          <input
-            className={inputClass}
-            value={draft.icon}
-            onChange={(e) => setField("icon", e.target.value)}
-          />
+          Preço (R$)
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">
+              R$
+            </span>
+            <input
+              inputMode="decimal"
+              className={`${inputClass} pl-9`}
+              placeholder="0,00"
+              value={draft.price}
+              onChange={(e) => setField("price", e.target.value)}
+            />
+          </div>
         </label>
 
         <label className={labelClass}>
-          Imagem (caminho)
+          {product.imagem ? "Trocar imagem" : "Enviar imagem"}
           <input
-            className={inputClass}
-            value={draft.image}
-            onChange={(e) => setField("image", e.target.value)}
-            placeholder="/images/products/produto.jpg"
+            type="file"
+            accept="image/*"
+            className={`${inputClass} py-1.5`}
+            onChange={(e) => {
+              setImageFile(e.target.files?.[0] || null);
+              setStatus({ type: "idle", message: "" });
+            }}
           />
         </label>
       </div>
 
-      {/* Estoque: único campo integrado ao serviço de backend */}
+      {/* Estoque: salvo no banco junto com o produto */}
       <div className="rounded-brand-sm border border-line bg-surface p-3">
-        <label className={labelClass}>
-          Estoque (unidades)
-          <input
-            type="number"
-            min="0"
-            step="1"
-            className={`${inputClass} sm:max-w-[160px]`}
-            value={draft.stock}
-            onChange={(e) => setField("stock", e.target.value)}
-          />
-        </label>
+        <div className="flex flex-wrap gap-3">
+          <label className={labelClass}>
+            Estoque (unidades)
+            <input
+              type="number"
+              min="0"
+              step="1"
+              className={`${inputClass} sm:max-w-[160px]`}
+              value={draft.stock}
+              onChange={(e) => setField("stock", e.target.value)}
+            />
+          </label>
+          <label className={labelClass}>
+            Estoque mínimo
+            <input
+              type="number"
+              min="0"
+              step="1"
+              className={`${inputClass} sm:max-w-[160px]`}
+              value={draft.stockMin}
+              onChange={(e) => setField("stockMin", e.target.value)}
+            />
+          </label>
+        </div>
         <p className="m-0 mt-2 text-xs text-muted">
-          Atualizado pelo serviço de estoque (backend). Estoque 0 ou negativo
-          marca o produto como esgotado.
+          Salvo no banco de dados. Estoque 0 marca o produto como esgotado. As
+          vendas não deixam o estoque ficar abaixo do mínimo.
         </p>
       </div>
 
-      {/* Tamanhos */}
-      <div className="flex flex-col gap-2">
-        <span className="text-xs font-semibold text-muted">
-          Tamanhos e preços
-        </span>
-        {draft.sizes.map((size, index) => (
-          <div key={size.id || `new-${index}`} className="flex items-end gap-2">
-            <label className={`${labelClass} flex-1`}>
-              <span className="sr-only">Nome do tamanho</span>
-              <input
-                className={inputClass}
-                placeholder="Ex.: 500ml"
-                value={size.label}
-                onChange={(e) => updateSize(index, "label", e.target.value)}
-              />
-            </label>
-            <label className={`${labelClass} w-28`}>
-              <span className="sr-only">Preço</span>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">
-                  R$
-                </span>
-                <input
-                  inputMode="decimal"
-                  className={`${inputClass} pl-9`}
-                  placeholder="0,00"
-                  value={size.price}
-                  onChange={(e) => updateSize(index, "price", e.target.value)}
-                />
-              </div>
-            </label>
-            <button
-              type="button"
-              onClick={() => removeSize(index)}
-              aria-label="Remover tamanho"
-              className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-brand-sm border border-[#f0d3ce] bg-transparent text-danger transition hover:bg-[#fdecea]"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        ))}
-        <button
-          type="button"
-          onClick={addSize}
-          className="flex w-fit items-center gap-1.5 rounded-full bg-primary-light px-3 py-1.5 font-body text-[13px] font-semibold text-primary-dark transition hover:bg-line"
-        >
-          <Plus className="h-4 w-4" /> Adicionar tamanho
-        </button>
-      </div>
-
-      {/* Aromas */}
-      <div className="flex flex-col gap-2">
-        <span className="text-xs font-semibold text-muted">Aromas</span>
-        {draft.aromas.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {draft.aromas.map((aroma) => (
-              <span
-                key={aroma}
-                className="flex items-center gap-1.5 rounded-full bg-primary-light py-1 pl-3 pr-1.5 text-[13px] font-semibold text-primary-dark"
-              >
-                {aroma}
-                <button
-                  type="button"
-                  onClick={() => removeAroma(aroma)}
-                  aria-label={`Remover aroma ${aroma}`}
-                  className="flex h-5 w-5 items-center justify-center rounded-full border-none bg-transparent p-0 text-primary-dark transition hover:bg-line"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="flex gap-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
+          Data de fabricação
           <input
+            type="date"
             className={inputClass}
-            placeholder="Novo aroma"
-            value={aromaInput}
-            onChange={(e) => setAromaInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                addAroma();
-              }
-            }}
-          />
-          <button
-            type="button"
-            onClick={addAroma}
-            className="shrink-0 rounded-full bg-primary-light px-4 font-body text-[13px] font-semibold text-primary-dark transition hover:bg-line"
-          >
-            Adicionar
-          </button>
-        </div>
-      </div>
-
-      {/* Textos informativos */}
-      {[
-        ["howToUse", "Modo de usar"],
-        ["storage", "Armazenamento"],
-        ["precautions", "Precauções"],
-        ["ingredients", "Ingredientes"],
-      ].map(([field, label]) => (
-        <label key={field} className={labelClass}>
-          {label}
-          <textarea
-            rows={3}
-            className={`${inputClass} resize-y`}
-            value={draft[field]}
-            onChange={(e) => setField(field, e.target.value)}
+            value={draft.dataFabricacao}
+            onChange={(e) => setField("dataFabricacao", e.target.value)}
           />
         </label>
-      ))}
+        <label className={labelClass}>
+          Validade
+          <input
+            type="date"
+            className={inputClass}
+            value={draft.validade}
+            onChange={(e) => setField("validade", e.target.value)}
+          />
+        </label>
+      </div>
+
+      <label className={labelClass}>
+        Link da FISPQ
+        <input
+          type="url"
+          className={inputClass}
+          placeholder="https://..."
+          value={draft.fispq}
+          onChange={(e) => setField("fispq", e.target.value)}
+        />
+      </label>
+
+      <label className={labelClass}>
+        Descrição
+        <textarea
+          rows={3}
+          className={`${inputClass} resize-y`}
+          value={draft.description}
+          onChange={(e) => setField("description", e.target.value)}
+        />
+      </label>
+
+      <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+        <input
+          type="checkbox"
+          checked={draft.ativo}
+          onChange={(e) => setField("ativo", e.target.checked)}
+        />
+        Produto ativo (aparece na loja)
+      </label>
 
       <p className="m-0 text-xs text-muted">
-        Avaliação: ★ {product.rating.toFixed(1)} ({product.ratingCount}{" "}
+        Avaliação: ★ {Number(product.rating || 0).toFixed(1)} ({product.ratingCount || 0}{" "}
         avaliações) — gerada pelos clientes, não editável.
       </p>
 
@@ -411,7 +329,7 @@ function AdminProductEditor({ product, categories, onSave, onSaveStock }) {
         <p
           role="status"
           className={`m-0 text-[13px] font-semibold ${
-            status.type === "error" ? "text-danger" : "text-success"
+            status.type === "error" ? "text-danger" : status.type === "saving" ? "text-muted" : "text-success"
           }`}
         >
           {status.message}

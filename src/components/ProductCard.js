@@ -1,8 +1,8 @@
 import StarRating from "./StarRating";
 
-function ProductCard({ product, onOpen, ratingOverride }) {
-  const displayRating = ratingOverride ? ratingOverride.rating : product.rating;
-  const displayCount = ratingOverride ? ratingOverride.count : product.ratingCount;
+function ProductCard({ product, onOpen }) {
+  const displayRating = product.rating;
+  const displayCount = product.ratingCount;
   const outOfStock = product.stock <= 0;
 
   return (

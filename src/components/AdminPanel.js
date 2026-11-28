@@ -1,7 +1,12 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronRight, ClipboardList, Package } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { ArrowLeft, ChevronRight, ClipboardList, Package, Plus, ShoppingBag } from "lucide-react";
 
 import AdminProductsList from "./AdminProductsList";
+import AdminOrdersList from "./AdminOrdersList";
+import MyOrdersList from "./MyOrdersList";
+import { extractList, mapApiProduct } from "../data/productMapper";
+import { productService } from "../services/productService";
 
 const MENU = [
   {
@@ -16,25 +21,55 @@ const MENU = [
     description: "Edite informações, preços e estoque",
     Icon: Package,
   },
+  {
+    id: "myOrders",
+    label: "Meus pedidos",
+    description: "Pedidos que você fez na loja",
+    Icon: ShoppingBag,
+  },
 ];
 
-function AdminPanel({
-  isOpen,
-  onClose,
-  products,
-  categories,
-  onSaveProduct,
-  onSaveStock,
-}) {
+// onCatalogChange: avisa a loja para recarregar os produtos (estoque, preço...)
+// initialView: "menu", "orders", "products" ou "myOrders"
+function AdminPanel({ isOpen, onClose, onCatalogChange, initialView = "menu" }) {
+  const navigate = useNavigate();
   const [view, setView] = useState("menu");
+  const [products, setProducts] = useState([]);
+  const [productsStatus, setProductsStatus] = useState("idle"); // idle | loading | ready | error
 
-  // ao fechar o painel, volta para o menu na próxima abertura
+  // ao abrir, começa na tela pedida; ao fechar, volta para o menu
   useEffect(() => {
-    if (!isOpen) {
-      const timer = setTimeout(() => setView("menu"), 300);
-      return () => clearTimeout(timer);
+    if (isOpen) {
+      setView(initialView);
+      return undefined;
     }
-  }, [isOpen]);
+    const timer = setTimeout(() => setView("menu"), 300);
+    return () => clearTimeout(timer);
+  }, [isOpen, initialView]);
+
+  // todos os produtos do banco (inclusive os desativados), com a miniatura do S3
+  const loadProducts = useCallback(async () => {
+    setProductsStatus("loading");
+    try {
+      const data = await productService.findAll({ page: 0, size: 100, sort: "name" });
+      const list = extractList(data).map(mapApiProduct);
+      setProducts(await productService.withImageUrls(list, true));
+      setProductsStatus("ready");
+    } catch {
+      setProductsStatus("error");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && view === "products") loadProducts();
+  }, [isOpen, view, loadProducts]);
+
+  function handleProductSaved(updated) {
+    setProducts((current) =>
+      current.map((product) => (product.id === updated.id ? updated : product))
+    );
+    if (onCatalogChange) onCatalogChange();
+  }
 
   const isMenu = view === "menu";
   const current = MENU.find((item) => item.id === view);
@@ -107,26 +142,49 @@ function AdminPanel({
 
         {view === "products" && (
           <>
-            <h2 className="mb-4 font-display text-primary-dark">
-              {current.label}
-            </h2>
-            <AdminProductsList
-              products={products}
-              categories={categories}
-              onSaveProduct={onSaveProduct}
-              onSaveStock={onSaveStock}
-            />
+            <h2 className="mb-4 font-display text-primary-dark">{current.label}</h2>
+            {productsStatus === "loading" && products.length === 0 && (
+              <p className="text-sm text-muted">Carregando produtos...</p>
+            )}
+            {productsStatus === "error" && (
+              <div className="text-sm text-danger">
+                Não foi possível carregar os produtos.{" "}
+                <button
+                  type="button"
+                  onClick={loadProducts}
+                  className="border-none bg-transparent p-0 font-semibold text-primary-dark underline"
+                >
+                  Tentar novamente
+                </button>
+              </div>
+            )}
+            {(productsStatus === "ready" || products.length > 0) && (
+              <AdminProductsList products={products} onProductSaved={handleProductSaved} />
+            )}
+            <div className="mt-auto border-t border-line pt-4">
+              <button
+                type="button"
+                onClick={() => navigate("/create-product")}
+                className="flex w-full items-center justify-center gap-2 rounded-full border-none bg-primary px-5 py-[11px] font-body text-sm font-semibold text-white transition hover:-translate-y-px hover:bg-primary-dark"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
+                Criar produto
+              </button>
+            </div>
           </>
         )}
 
         {view === "orders" && (
           <>
-            <h2 className="mb-4 font-display text-primary-dark">
-              {current.label}
-            </h2>
-            <p className="text-sm text-muted">
-              A tela de pedidos será implementada em breve.
-            </p>
+            <h2 className="mb-4 font-display text-primary-dark">{current.label}</h2>
+            <AdminOrdersList onStockChanged={onCatalogChange} />
+          </>
+        )}
+
+        {view === "myOrders" && isOpen && (
+          <>
+            <h2 className="mb-4 font-display text-primary-dark">{current.label}</h2>
+            <MyOrdersList onStockChanged={onCatalogChange} />
           </>
         )}
       </aside>

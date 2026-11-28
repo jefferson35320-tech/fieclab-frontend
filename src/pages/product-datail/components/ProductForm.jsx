@@ -41,13 +41,13 @@ function ProductForm({ values, errors = {}, readOnly = false, onChange, onSubmit
         <input type="number" min="0" step="0.01" className={INPUT_CLASS} {...bind("price")} />
       </Field>
 
-      <Field id="product-type" label="Tipo" error={errors.type}>
+      <Field id="product-categoria" label="Categoria" error={errors.categoria}>
         <select
           className={INPUT_CLASS}
-          id="product-type"
-          value={values.type}
+          id="product-categoria"
+          value={values.categoria}
           disabled={readOnly}
-          onChange={(event) => onChange("type", event.target.value)}
+          onChange={(event) => onChange("categoria", event.target.value)}
         >
           <option value="">Selecione...</option>
           {PRODUCT_TYPES.map((type) => (
@@ -62,25 +62,35 @@ function ProductForm({ values, errors = {}, readOnly = false, onChange, onSubmit
         <textarea rows={3} className={INPUT_CLASS} {...bind("description")} />
       </Field>
 
-      <Field id="product-imageUrl" label="Link da imagem" error={errors.imageUrl} className="sm:col-span-2">
-        <input type="url" className={INPUT_CLASS} {...bind("imageUrl")} />
+      <Field id="product-quantidade" label="Estoque" error={errors.quantidade}>
+        <input type="number" min="0" step="1" className={INPUT_CLASS} {...bind("quantidade")} />
       </Field>
 
-      <Field id="product-batch" label="Lote" error={errors.batch}>
-        <input type="number" min="0" step="1" className={INPUT_CLASS} {...bind("batch")} />
+      <Field id="product-quantidadeMinima" label="Estoque mínimo" error={errors.quantidadeMinima}>
+        <input type="number" min="0" step="1" className={INPUT_CLASS} {...bind("quantidadeMinima")} />
       </Field>
 
-      <Field id="product-supplierId" label="Fornecedor (código)" error={errors.supplierId}>
-        <input type="number" min="0" step="1" className={INPUT_CLASS} {...bind("supplierId")} />
+      <Field id="product-dataFabricacao" label="Fabricação" error={errors.dataFabricacao}>
+        <input type="date" className={INPUT_CLASS} {...bind("dataFabricacao")} />
       </Field>
 
-      <Field id="product-mfgDate" label="Fabricação" error={errors.mfgDate}>
-        <input type="date" className={INPUT_CLASS} {...bind("mfgDate")} />
+      <Field id="product-validade" label="Validade" error={errors.validade}>
+        <input type="date" className={INPUT_CLASS} {...bind("validade")} />
       </Field>
 
-      <Field id="product-expDate" label="Validade" error={errors.expDate}>
-        <input type="date" className={INPUT_CLASS} {...bind("expDate")} />
+      <Field id="product-fispq" label="Link da FISPQ" error={errors.fispq} className="sm:col-span-2">
+        <input type="url" className={INPUT_CLASS} {...bind("fispq")} />
       </Field>
+
+      <label className="flex items-center gap-2 text-[14px] font-semibold text-ink sm:col-span-2">
+        <input
+          type="checkbox"
+          checked={values.ativo}
+          disabled={readOnly}
+          onChange={(event) => onChange("ativo", event.target.checked)}
+        />
+        Produto ativo (aparece no catálogo)
+      </label>
 
       {children && (
         <div className="mt-2 flex flex-wrap justify-end gap-3 sm:col-span-2">{children}</div>

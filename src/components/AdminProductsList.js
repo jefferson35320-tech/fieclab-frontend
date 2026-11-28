@@ -4,10 +4,10 @@ import { ChevronDown, Search } from "lucide-react";
 import AdminProductEditor from "./AdminProductEditor";
 
 function formatPrice(value) {
-  return value.toFixed(2).replace(".", ",");
+  return Number(value || 0).toFixed(2).replace(".", ",");
 }
 
-function priceRange(sizes) {
+function priceRange(sizes = []) {
   if (sizes.length === 0) return "—";
   const prices = sizes.map((s) => s.price);
   const min = Math.min(...prices);
@@ -17,12 +17,8 @@ function priceRange(sizes) {
     : `R$ ${formatPrice(min)} – ${formatPrice(max)}`;
 }
 
-function AdminProductsList({
-  products,
-  categories,
-  onSaveProduct,
-  onSaveStock,
-}) {
+// lista de produtos do banco; cada item abre o editor (que salva no backend)
+function AdminProductsList({ products, onProductSaved }) {
   const [expandedId, setExpandedId] = useState(null);
   const [query, setQuery] = useState("");
 
@@ -95,6 +91,11 @@ function AdminProductsList({
                   </span>
                 </div>
 
+                {product.ativo === false && (
+                  <span className="shrink-0 rounded-full bg-line px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-muted">
+                    Inativo
+                  </span>
+                )}
                 <span
                   className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${
                     outOfStock
@@ -117,12 +118,7 @@ function AdminProductsList({
               </button>
 
               {isOpen && (
-                <AdminProductEditor
-                  product={product}
-                  categories={categories}
-                  onSave={(fields) => onSaveProduct(product.id, fields)}
-                  onSaveStock={(stock) => onSaveStock(product.id, stock)}
-                />
+                <AdminProductEditor product={product} onSaved={onProductSaved} />
               )}
             </li>
           );

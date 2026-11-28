@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { onAuthStateChanged } from "firebase/auth";
+import { useLocation } from "react-router-dom";
+import { Search, X } from "lucide-react";
 
 import Header from "../../components/Header";
 import ProductCard from "../../components/ProductCard";
@@ -9,19 +9,17 @@ import CartSidebar from "../../components/CartSidebar";
 import OrderConfirmationPopup from "../../components/OrderConfirmationPopup";
 import WhatsAppButton from "../../components/WhatsAppButton";
 import ThemeToggle from "../../components/ThemeToggle";
-
-import AdminLoginModal from "../../components/AdminLoginModal";
+import LoginModal from "../../components/LoginModal";
 import AdminPanel from "../../components/AdminPanel";
-import { auth } from "../../firebase.config";
+import ClientPanel from "../../components/ClientPanel";
 
 import SplashScreen from "../../components/SplashScreen";
 import WelcomeScreen from "../../components/WelcomeScreen";
 
-
-import { createOrder } from "../../data/orders";
-import { mapApiProduct, extractList, CATEGORIAS } from "../../data/productMapper";
+import { mapApiProduct, extractList, ratingFrom, CATEGORIAS } from "../../data/productMapper";
 import { productService } from "../../services/productService";
-import { updateStock } from "../../services/stockService";
+import { authService } from "../../services/auth-service";
+import { orderErrorMessage, orderService } from "../../services/order-service";
 
 // categorias = o enum Categoria do backend
 const BASE_CATEGORIES = CATEGORIAS.map((c) => c.label);
@@ -46,7 +44,6 @@ function writeSession(key, value) {
 }
 
 export function HomePage() {
-  const navigate = useNavigate();
   const location = useLocation();
   const [stage, setStage] = useState(() => readSession("fieclab-stage", "splash"));
   const [cart, setCart] = useState(() => readSession("fieclab-cart", []));
@@ -55,10 +52,31 @@ export function HomePage() {
   const [isConfirmationPopupOpen, setIsConfirmationPopupOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState("Todos");
-  const [ratingOverrides, setRatingOverrides] = useState({});
-  const [adminUser, setAdminUser] = useState(null);
-  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
-  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const [isFinalizingOrder, setIsFinalizingOrder] = useState(false);
+  // usuário logado (token do backend); isAdmin = ROLE_ADMIN ou ROLE_SUPER_ADMIN
+  const [session, setSession] = useState(() => authService.getSession());
+  const [searchTerm, setSearchTerm] = useState("");
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  // barra lateral: painel do administrador (admin) ou Painel do Cliente (cliente)
+  const [panel, setPanel] = useState({ open: false, view: "menu" });
+
+  // /login (ou um "entre na sua conta") abre o modal de login aqui na Home
+  useEffect(() => {
+    if (location.state && location.state.openLogin) setIsLoginModalOpen(true);
+  }, [location.state]);
+
+  // abre a barra lateral direto na lista de pedidos do usuário
+  function openMyOrders() {
+    if (!session) return;
+    setIsConfirmationPopupOpen(false);
+    setIsCartOpen(false);
+    setPanel({ open: true, view: session.isAdmin ? "myOrders" : "orders" });
+  }
+
+  // ao sair da conta (ou se não for admin), fecha o painel
+  useEffect(() => {
+    if (!session) setPanel({ open: false, view: "menu" });
+  }, [session]);
   // produtos vindos do backend (banco de dados)
   const [productList, setProductList] = useState([]);
   // "loading" | "ready" | "error"
@@ -74,22 +92,6 @@ export function HomePage() {
     writeSession("fieclab-cart", cart);
   }, [cart]);
 
-  // vindo da página de login pelo link "acesso de administrador"
-  useEffect(() => {
-    if (location.state && location.state.openAdmin) setIsAdminModalOpen(true);
-  }, [location.state]);
-
-  // mantém o estado de login do admin sincronizado com o Firebase
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => setAdminUser(user));
-    return unsubscribe;
-  }, []);
-
-  // ao sair da conta admin, fecha o painel
-  useEffect(() => {
-    if (!adminUser) setIsAdminPanelOpen(false);
-  }, [adminUser]);
-
   // busca os produtos no backend
   function loadProducts() {
     setProductsStatus("loading");
@@ -99,11 +101,20 @@ export function HomePage() {
     return productService
       .findAll({ page: 0, size: 100 })
       .then((data) => {
-        setProductList(
-          extractList(data)
-            .map(mapApiProduct)
-            .filter((product) => product.ativo) // produtos desativados não aparecem
-        );
+        const products = extractList(data)
+          .map(mapApiProduct)
+          .filter((product) => product.ativo); // produtos desativados não aparecem
+
+        // mostra o catálogo logo e busca as URLs das imagens (S3) em seguida
+        setProductList(products);
+        productService.withImageUrls(products).then((withImages) => {
+          const urlById = new Map(withImages.map((p) => [p.id, p.image]));
+          setProductList((current) =>
+            current.map((p) =>
+              urlById.get(p.id) ? { ...p, image: urlById.get(p.id) } : p
+            )
+          );
+        });
         setProductsStatus("ready");
       })
       .catch((err) => {
@@ -131,49 +142,29 @@ export function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // atualiza campos de um produto (tudo, exceto estoque, vive só no front por enquanto)
-  function handleSaveProduct(productId, fields) {
-    setProductList((prev) =>
-      prev.map((product) =>
-        product.id === productId ? { ...product, ...fields } : product
-      )
+  // abas: só as categorias da loja (Higiene, Limpeza, Cama, Mesa e Banho);
+  // produtos com categoria antiga aparecem apenas em "Todos"
+  const categories = BASE_CATEGORIES;
+
+  const term = searchTerm.trim().toLowerCase();
+  const filteredProducts = productList.filter(
+    (product) =>
+      (selectedCategory === "Todos" || product.category === selectedCategory) &&
+      (!term || `${product.name} ${product.category}`.toLowerCase().includes(term))
+  );
+
+  // grava a avaliação no banco (POST /api/products/{id}/avaliacoes) e
+  // atualiza a média na tela com os totais devolvidos pelo backend
+  async function handleRate(productId, value) {
+    const updated = await productService.rate(productId, value);
+    const rating = ratingFrom(updated);
+
+    setProductList((current) =>
+      current.map((product) => (product.id === productId ? { ...product, ...rating } : product))
     );
-  }
-
-  // grava o estoque via serviço; só atualiza a tela se o "backend" aceitar
-  async function handleSaveStock(productId, stock) {
-    await updateStock(productId, stock);
-    handleSaveProduct(productId, { stock });
-  }
-
-  // abas: as categorias base + qualquer outra que apareça nos produtos
-  const categories = [
-    ...new Set([...BASE_CATEGORIES, ...productList.map((p) => p.category)]),
-  ];
-
-  const filteredProducts =
-    selectedCategory === "Todos"
-      ? productList
-      : productList.filter((product) => product.category === selectedCategory);
-
-  // atualiza a média de avaliação do produto com a nova nota do usuário
-  function handleRate(productId, value) {
-    setRatingOverrides((prev) => {
-      const product = productList.find((p) => p.id === productId);
-      const current = prev[productId] || {
-        rating: product.rating,
-        count: product.ratingCount,
-      };
-
-      const newCount = current.count + 1;
-      const newRating =
-        (current.rating * current.count + value) / newCount;
-
-      return {
-        ...prev,
-        [productId]: { rating: newRating, count: newCount },
-      };
-    });
+    setSelectedProduct((current) =>
+      current && current.id === productId ? { ...current, ...rating } : current
+    );
   }
 
   // adiciona um item (produto + tamanho + aroma já escolhidos no card);
@@ -232,19 +223,55 @@ export function HomePage() {
     setIsCartOpen(!isCartOpen);
   }
 
-  function finalizeOrder() {
-    if (cart.length === 0) return;
+  async function finalizeOrder() {
+    if (cart.length === 0 || isFinalizingOrder) return;
 
-    const total = cart.reduce(
-      (sum, item) => sum + item.price * item.quantity,
-      0
-    );
+    // o pedido é gravado no banco em nome do usuário: precisa estar logado
+    if (!authService.getSession()) {
+      window.alert("Entre na sua conta para finalizar o pedido. Seu carrinho fica guardado.");
+      setIsLoginModalOpen(true);
+      return;
+    }
 
-    const newOrder = createOrder(cart, total);
+    // confere o estoque mostrado na tela antes de enviar (o backend confere de novo)
+    const quantitiesByProduct = cart.reduce((result, item) => {
+      result[item.productId] = (result[item.productId] || 0) + item.quantity;
+      return result;
+    }, {});
+    for (const [productId, quantity] of Object.entries(quantitiesByProduct)) {
+      const product = productList.find((item) => String(item.id) === String(productId));
+      if (!product) {
+        window.alert("Um dos produtos do carrinho não está mais disponível.");
+        return;
+      }
+      if (product.stockKnown && Number(product.stock) < quantity) {
+        window.alert(`Estoque insuficiente para o produto "${product.name}".`);
+        return;
+      }
+    }
 
-    setOrder(newOrder);
-    setCart([]);
-    setIsConfirmationPopupOpen(true);
+    setIsFinalizingOrder(true);
+
+    try {
+      // POST /api/pedidos: grava no MongoDB, dá baixa no estoque e gera a senha
+      const newOrder = await orderService.create(cart);
+
+      setOrder(newOrder);
+      setCart([]);
+      setIsConfirmationPopupOpen(true);
+      loadProducts(); // estoque atualizado vem do banco
+    } catch (error) {
+      console.error("Não foi possível concluir o pedido:", error);
+      if (error.response && error.response.status === 401) {
+        authService.logout();
+        window.alert(orderErrorMessage(error));
+        setIsLoginModalOpen(true);
+        return;
+      }
+      window.alert(orderErrorMessage(error));
+    } finally {
+      setIsFinalizingOrder(false);
+    }
   }
 
   function startNewOrder() {
@@ -261,17 +288,14 @@ export function HomePage() {
     return <WelcomeScreen onContinue={() => setStage("catalog")} />;
   }
 
-
   return (
     <div>
       <Header
         cartCount={cart.length}
         toggleCart={toggleCart}
-        adminUser={adminUser}
-        onAdminClick={() =>
-          adminUser ? setIsAdminModalOpen(true) : navigate("/login")
-        }
-        onPanelClick={() => setIsAdminPanelOpen(true)}
+        session={session}
+        onAdminClick={() => setIsLoginModalOpen(true)}
+        onPanelClick={() => setPanel({ open: true, view: "menu" })}
       />
 
       <div className="mx-auto max-w-[1240px] px-5 pb-20 pt-10 sm:px-14">
@@ -281,6 +305,30 @@ export function HomePage() {
         <p className="m-0 mb-8 text-[15px] text-muted">
           Escolha o tamanho e o aroma antes de adicionar ao carrinho.
         </p>
+
+        <div className="relative mb-7 max-w-md">
+          <Search
+            className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+            strokeWidth={2}
+          />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Buscar produto..."
+            className="w-full rounded-full border border-line bg-white py-2.5 pl-10 pr-10 font-body text-[14px] text-primary-dark outline-none transition focus:border-primary"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm("")}
+              aria-label="Limpar busca"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted transition hover:text-primary-dark"
+            >
+              <X className="h-4 w-4" strokeWidth={2} />
+            </button>
+          )}
+        </div>
 
         <div
           className="mb-7 flex flex-wrap gap-2.5"
@@ -324,7 +372,7 @@ export function HomePage() {
             <button
               type="button"
               className="cursor-pointer rounded-full border-0 bg-primary px-5 py-2.5 font-body text-[13px] font-semibold text-white transition hover:bg-primary-dark"
-              onClick={() => navigate("/login")}
+              onClick={() => setIsLoginModalOpen(true)}
             >
               Entrar
             </button>
@@ -342,7 +390,9 @@ export function HomePage() {
           </div>
         ) : filteredProducts.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted">
-            {selectedCategory === "Todos"
+            {term
+              ? "Nenhum produto encontrado para essa busca."
+              : selectedCategory === "Todos"
               ? "Nenhum produto cadastrado ainda."
               : "Nenhum produto nesta categoria no momento."}
           </p>
@@ -353,7 +403,6 @@ export function HomePage() {
                 key={product.id}
                 product={product}
                 onOpen={setSelectedProduct}
-                ratingOverride={ratingOverrides[product.id]}
               />
             ))}
           </div>
@@ -365,7 +414,7 @@ export function HomePage() {
           product={selectedProduct}
           onClose={() => setSelectedProduct(null)}
           addToCart={addToCart}
-          ratingOverride={ratingOverrides[selectedProduct.id]}
+          isLoggedIn={!!session}
           onRate={handleRate}
         />
       )}
@@ -374,6 +423,7 @@ export function HomePage() {
         <OrderConfirmationPopup
           order={order}
           onClose={() => setIsConfirmationPopupOpen(false)}
+          onViewOrders={openMyOrders}
         />
       )}
 
@@ -389,21 +439,35 @@ export function HomePage() {
         startNewOrder={startNewOrder}
       />
 
-      {isAdminModalOpen && (
-        <AdminLoginModal
-          adminUser={adminUser}
-          onClose={() => setIsAdminModalOpen(false)}
+      {isLoginModalOpen && (
+        <LoginModal
+          session={session}
+          onClose={() => setIsLoginModalOpen(false)}
+          onLogout={() => setSession(null)}
+          onViewOrders={openMyOrders}
         />
       )}
 
-      {adminUser && (
+      {session && session.isAdmin && (
         <AdminPanel
-          isOpen={isAdminPanelOpen}
-          onClose={() => setIsAdminPanelOpen(false)}
-          products={productList}
-          categories={categories}
-          onSaveProduct={handleSaveProduct}
-          onSaveStock={handleSaveStock}
+          isOpen={panel.open}
+          initialView={panel.view}
+          onClose={() => setPanel((current) => ({ ...current, open: false }))}
+          onCatalogChange={loadProducts}
+        />
+      )}
+
+      {session && !session.isAdmin && (
+        <ClientPanel
+          isOpen={panel.open}
+          initialView={panel.view}
+          onClose={() => setPanel((current) => ({ ...current, open: false }))}
+          onStockChanged={loadProducts}
+          onSessionExpired={() => {
+            authService.logout();
+            setSession(null);
+            setIsLoginModalOpen(true);
+          }}
         />
       )}
 
@@ -412,4 +476,3 @@ export function HomePage() {
     </div>
   );
 }
-

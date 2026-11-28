@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { authService } from './services/auth-service';
 
 export function useOAuthRedirect() {
   const [token, setToken] = useState(null);
@@ -9,8 +10,6 @@ export function useOAuthRedirect() {
     const queryParams = new URLSearchParams(window.location.search);
     let extractedToken = queryParams.get('token') || queryParams.get('access_token');
 
-    console.log(extractedToken)
-
     // Tenta buscar no fragmento de hash (#access_token=...)
     if (!extractedToken && window.location.hash) {
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
@@ -19,7 +18,7 @@ export function useOAuthRedirect() {
 
     if (extractedToken) {
       // Salva no localStorage e atualiza o estado
-      localStorage.setItem('token', extractedToken);
+      authService.saveToken(extractedToken);
       setToken(extractedToken);
       
       // Limpa a URL para esconder o token
