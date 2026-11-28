@@ -3,9 +3,6 @@ import { HomePage } from "./pages/home/HomePage";
 import { CreateProductPage } from "./pages/create-product/CreateProductPage";
 import ProductDetailPage from "./pages/product-datail/ProductDetailPage";
 import { OAuthRedirectPage } from "./OAuthRedirectPage";
-import { LoginPage } from "./pages/login/LoginPage";
-import AdminPage from "./pages/admin/AdminPage";
-import MyOrdersPage from "./pages/my-orders/MyOrdersPage";
 
 function App() {
   return (
@@ -16,10 +13,11 @@ function App() {
           <Route path="/home" element={<HomePage />} />
           <Route path="/create-product" element={<CreateProductPage />} />
           <Route path="/product/:id" element={<ProductDetailPage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/admin" element={<AdminPage />} />
-          <Route path="/meus-pedidos" element={<MyOrdersPage />} />
+          {/* o login é um modal na Home: /login só abre esse modal */}
+          <Route path="/login" element={<Navigate to="/home" replace state={{ openLogin: true }} />} />
           <Route path="/oauth2/redirect" element={<OAuthRedirectPage />} />
+          {/* /admin foi removida: endereços desconhecidos voltam para a loja */}
+          <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
       </Router>
     </div>

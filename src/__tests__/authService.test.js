@@ -11,8 +11,8 @@ const future = Math.floor(Date.now() / 1000) + 3600;
 beforeEach(() => localStorage.clear());
 
 test.each([
-  ["ROLE_SUPER_ADMIN", true, "/admin"],
-  ["ROLE_ADMIN", true, "/admin"],
+  ["ROLE_SUPER_ADMIN", true, "/home"],
+  ["ROLE_ADMIN", true, "/home"],
   ["CLIENTE", false, "/home"],
 ])("papel %s -> admin=%s, vai para %s", (role, isAdmin, path) => {
   authService.saveToken(fakeToken({ sub: "a@b.com", name: "Ana", role, exp: future }));

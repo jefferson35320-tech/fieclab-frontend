@@ -9,7 +9,6 @@ import {
   ShoppingCart,
   UserCog,
   LayoutDashboard,
-  Package,
 } from "lucide-react";
 import Logo from "./Logo";
 
@@ -34,9 +33,12 @@ const FLOATING_ICONS = [
   { Icon: FlaskConical, top: "8%", left: "56%", size: "h-7 w-7", duration: "6.6s", delay: "2s", opacity: "opacity-25", color: "text-star" },
 ];
 
-function Header({ cartCount, toggleCart, session, onAccountClick, onPanelClick, onOrdersClick }) {
+// session: usuário logado (token do backend) ou null
+// "Painel" só aparece para ROLE_ADMIN / ROLE_SUPER_ADMIN
+// "Painel": painel do administrador (admin) ou Painel do Cliente (cliente)
+function Header({ cartCount, toggleCart, session, onAdminClick, onPanelClick }) {
   const isAdmin = !!(session && session.isAdmin);
-  const firstName = session ? (session.name || session.email).split(/[ @]/)[0] : "";
+  const accountLabel = session ? (isAdmin ? "Admin" : (session.name || session.email).split(/[ @]/)[0]) : "Entrar";
 
   return (
     <div className="sticky top-0 z-20 flex items-center justify-between overflow-hidden bg-header-glow px-5 py-2.5 shadow-brand-md relative sm:px-14">
@@ -62,34 +64,23 @@ function Header({ cartCount, toggleCart, session, onAccountClick, onPanelClick, 
       </div>
 
       <div className="relative z-10 flex items-center gap-2.5 sm:gap-3">
-        {isAdmin && (
+        {session && (
           <button
             type="button"
             className="group flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 font-body text-[15px] font-bold text-primary-dark shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,0,0,0.18)]"
             onClick={onPanelClick}
-            aria-label="Abrir painel do administrador"
+            aria-label={isAdmin ? "Abrir painel do administrador" : "Abrir painel do cliente"}
           >
             <LayoutDashboard className="h-5 w-5 transition group-hover:scale-110" strokeWidth={2} />
             <span className="hidden sm:inline">Painel</span>
           </button>
         )}
 
-        {session && (
-          <button
-            type="button"
-            className="group flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 font-body text-[15px] font-bold text-primary-dark shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,0,0,0.18)]"
-            onClick={onOrdersClick}
-            aria-label="Meus pedidos"
-          >
-            <Package className="h-5 w-5 transition group-hover:scale-110" strokeWidth={2} />
-            <span className="hidden sm:inline">Meus pedidos</span>
-          </button>
-        )}
 
         <button
           type="button"
           className="group flex cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 font-body text-[15px] font-bold text-primary-dark shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_26px_rgba(0,0,0,0.18)]"
-          onClick={onAccountClick}
+          onClick={onAdminClick}
           aria-label={session ? "Minha conta" : "Entrar"}
           title={session ? session.email : "Entrar"}
         >
@@ -99,7 +90,7 @@ function Header({ cartCount, toggleCart, session, onAccountClick, onPanelClick, 
               <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-success" />
             )}
           </span>
-          <span className="hidden sm:inline">{session ? firstName : "Entrar"}</span>
+          <span className="hidden sm:inline">{accountLabel}</span>
         </button>
 
         <button

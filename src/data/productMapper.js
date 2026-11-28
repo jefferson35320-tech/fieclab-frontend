@@ -7,8 +7,15 @@
 // O banco ainda NÃO tem: tamanhos, aromas e modo de uso. Para esses
 // campos usamos valores padrão, assim a tela não quebra.
 
-// valores do enum Categoria do backend -> texto mostrado na loja
+// categorias da loja (enum Categoria do backend) -> texto mostrado nas abas
 export const CATEGORIAS = [
+  { value: "HIGIENE", label: "Higiene", icon: "🧴" },
+  { value: "LIMPEZA", label: "Limpeza", icon: "🧽" },
+  { value: "CAMA_MESA_E_BANHO", label: "Cama, Mesa e Banho", icon: "🛏️" },
+];
+
+// categorias antigas: só para exibir produtos que ainda não foram reclassificados
+const CATEGORIAS_ANTIGAS = [
   { value: "REAGENTE", label: "Reagente", icon: "🧪" },
   { value: "VIDRARIA", label: "Vidraria", icon: "⚗️" },
   { value: "EQUIPAMENTO", label: "Equipamento", icon: "🔬" },
@@ -16,9 +23,18 @@ export const CATEGORIAS = [
   { value: "OUTROS", label: "Outros", icon: "📦" },
 ];
 
+function findCategoria(categoria) {
+  return [...CATEGORIAS, ...CATEGORIAS_ANTIGAS].find((c) => c.value === categoria);
+}
+
 export function typeLabel(categoria) {
-  const found = CATEGORIAS.find((c) => c.value === categoria);
-  return found ? found.label : categoria || "Outros";
+  const found = findCategoria(categoria);
+  return found ? found.label : categoria || "Sem categoria";
+}
+
+/** true se a categoria é uma das três atuais da loja */
+export function isCategoriaAtual(categoria) {
+  return CATEGORIAS.some((c) => c.value === categoria);
 }
 
 // O backend guarda em "imagem" a chave do arquivo no S3 (ex.: "abc123.jpg") ou
@@ -42,7 +58,7 @@ export function ratingFrom(p) {
 export function mapApiProduct(p) {
   const price = Number(p.price) || 0;
   const hasStock = !!p.estoque && Number.isFinite(p.estoque.quantidade);
-  const categoria = CATEGORIAS.find((c) => c.value === p.categoria);
+  const categoria = findCategoria(p.categoria);
 
   return {
     // --- vindos do banco ---

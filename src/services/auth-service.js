@@ -1,5 +1,3 @@
-import api from "../config/api";
-
 const TOKEN_KEY = "token";
 
 // papéis vindos do backend (claim "role" do JWT)
@@ -37,28 +35,7 @@ export function decodeToken(token) {
 }
 
 export const authService = {
-  /**
-   * Realiza o login do usuário
-   * @param {Object} credentials - { email, password }
-   */
-  async login(credentials) {
-    const response = await api.post("/api/v1/auth/login", credentials);
-    if (response.data && response.data.token) {
-      localStorage.setItem(TOKEN_KEY, response.data.token);
-    }
-    return response.data;
-  },
-
-  /**
-   * Registra um novo usuário
-   * @param {Object} userData - { name, email, password }
-   */
-  async register(userData) {
-    const response = await api.post("/api/v1/auth/register", userData);
-    return response.data;
-  },
-
-  /** Guarda o token recebido (ex.: retorno do login com Google) */
+  /** Guarda o token recebido no retorno do login com Google (/oauth2/redirect) */
   saveToken(token) {
     localStorage.setItem(TOKEN_KEY, token);
   },
@@ -115,6 +92,7 @@ export const authService = {
 
   /** Para onde mandar o usuário depois de entrar */
   homePath() {
-    return authService.isAdmin() ? "/admin" : "/home";
+    // admin e cliente vão para a loja; o admin usa o "Painel" do cabeçalho
+    return "/home";
   },
 };
