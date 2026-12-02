@@ -37,16 +37,3 @@ jobs:
             REACT_APP_FIREBASE_MEASUREMENT_ID=${{ secrets.FIREBASE_MEASUREMENT_ID }}
             PUBLIC_URL=/fieclab
             REACT_APP_API_URL=https://o3l1ibqnmb.execute-api.us-east-1.amazonaws.com/fieclab
-
-  deploy-k8s:
-    needs: build-and-push
-    if: github.event_name == 'push'
-    runs-on: self-hosted
-    steps:
-      - name: Checkout do codigo
-        uses: actions/checkout@v4
-
-      - name: Aplicar manifesto no Minikube
-        run: |
-          kubectl apply -f deployment.yaml
-          kubectl rollout restart deployment/frontend-deployment
